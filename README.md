@@ -3,6 +3,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><img alt="Download for Mac" height="44" src="https://img.shields.io/badge/Download_for_Mac-E11D48?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <br>
+  <sub>Free · macOS 26 or later · Apple silicon · <a href="#install">opening it the first time</a></sub>
+</p>
+
+<p align="center">
   <img alt="macOS 26 or later" src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple">
   <img alt="Apple silicon" src="https://img.shields.io/badge/Apple%20silicon-arm64-111111">
   <img alt="Swift and SwiftUI" src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white">
@@ -132,7 +138,19 @@ There's background music too: five tracks generated live on your Mac, with nothi
 
 ## Install
 
-You need **macOS 26 or later on Apple silicon** and Apple's command line tools (`xcode-select --install`). There's no Xcode project and no package to fetch. There are no prebuilt downloads yet, so you build it yourself; that takes a couple of minutes.
+You need **macOS 26 or later on Apple silicon**.
+
+1. **[Download Daybench.dmg](https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg)**, open it and drag Daybench onto Applications.
+2. Open Daybench. macOS says it can't check it. Click **Done**.
+3. Go to System Settings → Privacy & Security, scroll down and click **Open Anyway**.
+
+Step 3 is needed because Daybench isn't notarized by Apple yet, which takes a paid developer account. GitHub builds the download from the code in this repository, and you can check that with `gh attestation verify Daybench.dmg --repo pandeyAmit4/Daybench`.
+
+When you install a newer download, macOS treats it as a new app and forgets the permissions you gave the old one. If one doesn't work after an update, remove Daybench from that list in Privacy & Security and add it again.
+
+### Or build it yourself
+
+This skips the warning and keeps your permissions between updates. You need Apple's command line tools (`xcode-select --install`). There's no Xcode project and no package to fetch, and it takes a couple of minutes.
 
 ```bash
 git clone https://github.com/pandeyAmit4/Daybench.git

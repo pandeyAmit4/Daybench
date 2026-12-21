@@ -1,0 +1,42 @@
+# Pushing a tag like v1.0 builds Daybench here, from the public source, and publishes the download.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        run: test "$GITHUB_REF_NAME" = "v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)"
+      - run: ./test.sh
+      - run: ./build.sh
+      - run: Tools/make-dmg.sh build/Daybench.app build/Daybench.dmg
+      # Lets anyone check that the file came from this repository and wasn't swapped.
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: build/Daybench.dmg
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          **[Download Daybench.dmg](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Daybench.dmg)** for macOS 26 or later on Apple silicon.
+
+          1. Open the file and drag Daybench onto Applications.
+          2. Open Daybench. macOS says it can't check it. Click **Done**.
+          3. Go to System Settings → Privacy & Security, scroll down and click **Open Anyway**.
+
+          Step 3 is there because Daybench isn't notarized by Apple yet. If you're updating, macOS also forgets the permissions you gave the older version, so allow them again.
+
+          What's in it: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)
+
+          SHA-256: \`$(shasum -a 256 build/Daybench.dmg | cut -d' ' -f1)\`
+          NOTES
+          gh release create "$GITHUB_REF_NAME" build/Daybench.dmg --title "Daybench ${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -52,7 +52,7 @@ This list was put together in December 2026 from r/mac, r/MacOS and r/macapps th
 
 ## Next up
 
-1. A signed, notarized download, so people don't have to build it. `release.sh` is ready; it needs a paid Apple Developer account.
+1. A notarized download, so it opens without a warning and keeps its permissions between updates. `release.sh` is ready; it needs a paid Apple Developer account.
 2. Images in clipboard history.
 3. Tidy rules of your own, and tidying on a schedule.
 4. Calendar events beside World Clock.
