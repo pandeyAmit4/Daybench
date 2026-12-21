@@ -57,7 +57,7 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 
 **The usage logs are undocumented.** Screen Time and Biome files are private formats, worked out by reading them. A macOS update can change them. Each reader reports a status instead of crashing, and live tracking always works.
 
-**Token files are parsed once.** `TokenScanner` remembers each file's size and modification time and re-reads only what changed. If you change `TokenRecord` or a parser, raise `Cache.version`.
+**Token logs are read on, not re-read.** One session's log can reach hundreds of megabytes and change every few seconds. `TokenScanner` remembers where it stopped in each file and goes on from there. If you change `TokenRecord` or a parser, raise `Cache.version`.
 
 **Put hover and tap modifiers before `.position()` or `.offset()`.** After them, the hit area covers the whole parent, and the last item drawn catches every click.
 

@@ -233,15 +233,33 @@ final class TokenStore {
 
 // MARK: - Scanner
 
-/// Reads each tool's local logs. Files are parsed once and cached by size and modification time,
-/// so a refresh only re-reads the session files that changed. Looks back 30 days.
+/// Reads each tool's local logs. Files are cached by size and modification time, and a log that grew is read on
+/// from where the last scan stopped: a long session's file can reach hundreds of megabytes. Looks back 30 days.
 enum TokenScanner {
     static let windowDays = 30
 
     private struct Cache: Codable {
         var version = 5
         var files: [String: Entry] = [:]
-        struct Entry: Codable { var size: Int64; var mtime: Double; var records: [TokenRecord] }
+        struct Entry: Codable { var size: Int64; var mtime: Double; var records: [TokenRecord]; var resume: Resume? }
+    }
+
+    /// Where a scan of a log stopped, so the next one can go on from there.
+    struct Resume: Codable, Equatable {
+        /// Bytes read, up to the end of the last whole line.
+        var read = 0
+        /// The bytes just before that point. If they changed, the file was rewritten and is read from the start.
+        var tail = Data()
+        // Codex names these once and then relies on them.
+        var model: String?
+        var cwd: String?
+    }
+
+    struct Parsed {
+        var records: [TokenRecord] = []
+        var resume: Resume?
+        /// Read from the start, so records from earlier scans no longer count.
+        var fresh = true
     }
 
     private static var cacheURL: URL { Brand.supportDir.appendingPathComponent("token-cache.json") }
@@ -249,6 +267,7 @@ enum TokenScanner {
 
     /// Kept between refreshes so the on-disk cache is only decoded once per launch.
     nonisolated(unsafe) private static var memory: Cache?
+    nonisolated(unsafe) private static var savedAt = Date.distantPast
 
     static func run() -> [TokenRecord] {
         defer { malloc_zone_pressure_relief(nil, 0) }   // hand the scan's scratch memory back to macOS
@@ -279,20 +298,23 @@ enum TokenScanner {
                 continue
             }
             // Each file's parse runs in its own pool so its temporary objects are freed before the next one.
-            let records: [TokenRecord] = autoreleasepool {
+            let old = cache.files[path]
+            let p: Parsed = autoreleasepool {
                 switch harness {
-                case .claudeCode: parseClaude(url, cutoff: cutoff)
-                case .codex: parseCodex(url, cutoff: cutoff)
-                case .copilot: parseCopilot(url, cutoff: cutoff, projects: copilotCwd)
-                case .antigravity: parseAntigravity(url, cutoff: cutoff, projects: agyProjects)
+                case .claudeCode: parseClaude(url, cutoff: cutoff, from: old?.resume)
+                case .codex: parseCodex(url, cutoff: cutoff, from: old?.resume)
+                case .copilot: parseCopilot(url, cutoff: cutoff, projects: copilotCwd, from: old?.resume)
+                case .antigravity: Parsed(records: parseAntigravity(url, cutoff: cutoff, projects: agyProjects))
                 }
             }
-            next.files[path] = Cache.Entry(size: size, mtime: mtime, records: records)
+            let records = p.fresh ? p.records : merge((old?.records ?? []).filter { $0.t >= cutoff.timeIntervalSince1970 }, p.records)
+            next.files[path] = Cache.Entry(size: size, mtime: mtime, records: records, resume: p.resume)
             changed = true
         }
 
-        if changed || next.files.count != cache.files.count,
-           let data = try? JSONEncoder().encode(next) { try? data.write(to: cacheURL, options: .atomic) }
+        // Saving is only a head start for the next launch, so a busy session doesn't rewrite the whole cache every minute.
+        if changed || next.files.count != cache.files.count, Date().timeIntervalSince(savedAt) > 600,
+           let data = try? JSONEncoder().encode(next) { try? data.write(to: cacheURL, options: .atomic); savedAt = Date() }
         memory = next
 
         // One request can be logged many times (Claude Code writes a line per content block, and resumed
@@ -326,22 +348,43 @@ enum TokenScanner {
 
     // MARK: JSON lines
 
-    private static func lines(_ data: Data, containing needle: String, _ body: ([String: Any]) -> Void) {
-        let n = Data(needle.utf8)
-        // Walk line by line without building a list of every line first; only lines that mention the
-        // needle are decoded, which skips the bulk of a long session (tool output, file contents).
-        var start = data.startIndex
-        while start < data.endIndex {
-            let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
-            let line = data[start..<end]
-            if line.range(of: n) != nil {
-                autoreleasepool {
-                    if let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] { body(obj) }
+    /// Opens a log and says where to start: after what `r` covered, or at 0 if there's nothing to go on from.
+    private static func open(_ url: URL, _ r: Resume?) -> (data: Data, start: Int)? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        guard let r, r.read > 0, r.read <= data.count, r.tail.count <= r.read, data[(r.read - r.tail.count)..<r.read] == r.tail else { return (data, 0) }
+        return (data, r.read)
+    }
+
+    private static func resume(_ data: Data, _ read: Int) -> Resume { Resume(read: read, tail: Data(data[max(0, read - 64)..<read])) }
+
+    /// Calls `body` for each line that mentions one of the needles. Other lines aren't decoded, which skips the bulk
+    /// of a long session (tool output, file contents). Returns the end of the last whole line: one that's still
+    /// being written is read again next time.
+    private static func lines(_ data: Data, from start: Int = 0, containing needles: [String], _ body: ([String: Any]) -> Void) -> Int {
+        let needles = needles.map { Array($0.utf8) }
+        return data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return start }
+            var at = start
+            while at < raw.count {
+                let newline = memchr(base + at, 0x0A, raw.count - at).map { UnsafeRawPointer($0) - base }
+                let length = (newline ?? raw.count) - at
+                if needles.contains(where: { memmem(base + at, length, $0, $0.count) != nil }) {
+                    autoreleasepool {
+                        if let obj = try? JSONSerialization.jsonObject(with: Data(bytes: base + at, count: length)) as? [String: Any] { body(obj) }
+                    }
                 }
+                guard let newline else { break }
+                at = newline + 1
             }
-            if end == data.endIndex { break }
-            start = data.index(after: end)
+            return at
         }
+    }
+
+    /// One record per request, the one with the most output.
+    private static func merge(_ a: [TokenRecord], _ b: [TokenRecord]) -> [TokenRecord] {
+        var out: [String: TokenRecord] = [:]
+        for r in a + b where (out[r.id]?.output ?? -1) < r.output { out[r.id] = r }
+        return Array(out.values)
     }
 
     nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
@@ -361,10 +404,10 @@ enum TokenScanner {
 
     // MARK: Claude Code
 
-    static func parseClaude(_ url: URL, cutoff: Date) -> [TokenRecord] {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+    static func parseClaude(_ url: URL, cutoff: Date, from r: Resume? = nil) -> Parsed {
+        guard let (data, start) = open(url, r) else { return Parsed() }
         var out: [String: TokenRecord] = [:]
-        lines(data, containing: "\"usage\"") { o in
+        let end = lines(data, from: start, containing: ["\"usage\""]) { o in
             guard o["type"] as? String == "assistant", let msg = o["message"] as? [String: Any],
                   let u = msg["usage"] as? [String: Any], let model = msg["model"] as? String, model != "<synthetic>",
                   let t = date(o["timestamp"]), t >= cutoff.timeIntervalSince1970 else { return }
@@ -377,7 +420,7 @@ enum TokenScanner {
             if let have = out[id], have.output >= r.output { return }
             out[id] = r
         }
-        return Array(out.values)
+        return Parsed(records: Array(out.values), resume: resume(data, end), fresh: start == 0)
     }
 
     // MARK: Codex
@@ -385,41 +428,42 @@ enum TokenScanner {
     private static let zstd: String? = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/opt/local/bin/zstd", "/opt/anaconda3/bin/zstd", "/usr/bin/zstd"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
 
-    static func parseCodex(_ url: URL, cutoff: Date) -> [TokenRecord] {
-        var data: Data?
+    static func parseCodex(_ url: URL, cutoff: Date, from r: Resume? = nil) -> Parsed {
+        let data: Data, start: Int
         if url.pathExtension == "zst" {
             // Codex compresses older sessions with zstd, which macOS can't read natively.
-            guard let zstd else { return [] }
+            guard let zstd else { return Parsed() }
             let p = Process(); p.executableURL = URL(fileURLWithPath: zstd); p.arguments = ["-dcq", url.path]
             let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { return [] }
-            data = pipe.fileHandleForReading.readDataToEndOfFile()
+            do { try p.run() } catch { return Parsed() }
+            data = pipe.fileHandleForReading.readDataToEndOfFile(); start = 0
             p.waitUntilExit()
         } else {
-            data = try? Data(contentsOf: url, options: .mappedIfSafe)
+            guard let log = open(url, r) else { return Parsed() }
+            (data, start) = log
         }
-        guard let data else { return [] }
         var model = "Codex", cwd: String?
+        if start > 0 { model = r?.model ?? model; cwd = r?.cwd }
         var out: [TokenRecord] = []
-        for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  let type = o["type"] as? String, let p = o["payload"] as? [String: Any] else { continue }
+        let end = lines(data, from: start, containing: ["session_meta", "turn_context", "token_usage_record"]) { o in
+            guard let type = o["type"] as? String, let p = o["payload"] as? [String: Any] else { return }
             switch type {
             case "session_meta", "turn_context":
                 if let m = p["model"] as? String { model = m }
                 if let c = p["cwd"] as? String { cwd = c }
             case "token_usage_record":
-                guard let u = p["usage"] as? [String: Any], let t = date(o["timestamp"]), t >= cutoff.timeIntervalSince1970 else { continue }
+                guard let u = p["usage"] as? [String: Any], let t = date(o["timestamp"]), t >= cutoff.timeIntervalSince1970 else { return }
                 // OpenAI counts cached tokens inside input_tokens; split them out to match the others.
                 let input = int(u["input_tokens"]), cached = int(u["cached_input_tokens"]), written = int(u["cache_write_input_tokens"])
                 let id = (p["response_id"] as? String) ?? "\(p["turn_id"] as? String ?? "")-\(t)"
                 out.append(TokenRecord(id: id, h: .codex, t: t, model: model, project: project(cwd),
                                        input: max(0, input - cached - written), cacheRead: cached, cacheWrite: written,
                                        output: int(u["output_tokens"])))
-            default: continue
+            default: return
             }
         }
-        return out
+        var next = resume(data, end); next.model = model; next.cwd = cwd
+        return Parsed(records: out, resume: next, fresh: start == 0)
     }
 
     // MARK: Copilot CLI
@@ -432,11 +476,11 @@ enum TokenScanner {
         return map
     }
 
-    static func parseCopilot(_ url: URL, cutoff: Date, projects: [String: String]) -> [TokenRecord] {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+    static func parseCopilot(_ url: URL, cutoff: Date, projects: [String: String], from r: Resume? = nil) -> Parsed {
+        guard let (data, start) = open(url, r) else { return Parsed() }
         let session = url.deletingLastPathComponent().lastPathComponent
         var out: [TokenRecord] = []
-        lines(data, containing: "session.usage_record") { o in
+        let end = lines(data, from: start, containing: ["session.usage_record"]) { o in
             guard o["type"] as? String == "session.usage_record", let d = o["data"] as? [String: Any],
                   let u = d["usage"] as? [String: Any], let t = date(o["timestamp"]), t >= cutoff.timeIntervalSince1970 else { return }
             let acct = u["accounting"] as? [String: Any]
@@ -446,7 +490,7 @@ enum TokenScanner {
             out.append(TokenRecord(id: id, h: .copilot, t: t, model: u["model"] as? String ?? "Copilot", project: projects[session],
                                    input: max(0, input - cr - cw), cacheRead: cr, cacheWrite: cw, output: int(u["outputTokens"])))
         }
-        return out
+        return Parsed(records: out, resume: resume(data, end), fresh: start == 0)
     }
 
     // MARK: Antigravity

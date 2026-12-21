@@ -142,15 +142,27 @@ struct Tests {
             #"{"type":"assistant","timestamp":"2026-12-22T\#(time).000Z","cwd":"/Users/me/atlas","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-6","stop_reason":"\#(stop)","usage":{"input_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":30,"cache_creation":{"ephemeral_1h_input_tokens":12,"ephemeral_5m_input_tokens":18},"output_tokens":\#(out),"speed":"standard"}}}"#
         }
         let long = Date(timeIntervalSince1970: 0)
-        let c = TokenScanner.parseClaude(log("claude.jsonl", [claude("10:00:00", "tool_use", 5), claude("10:00:01", "tool_use", 40), "half a li"]), cutoff: long)
+        let c = TokenScanner.parseClaude(log("claude.jsonl", [claude("10:00:00", "tool_use", 5), claude("10:00:01", "tool_use", 40), "half a li"]), cutoff: long).records
         check(c.count == 1 && c.first?.output == 40, "Claude Code: a reply logged twice counts once")
         check(c.first?.cacheWrite == 30 && c.first?.cacheWriteLong == 12 && c.first?.project == "atlas" && c.first?.fast == nil, "with its cache split, project and speed")
         let x = TokenScanner.parseCodex(log("codex.jsonl", [
             #"{"type":"turn_context","timestamp":"2026-12-22T10:00:00.000Z","payload":{"model":"gpt-6.1-terra","cwd":"/Users/me/docs"}}"#,
-            #"{"type":"token_usage_record","timestamp":"2026-12-22T10:00:02.000Z","payload":{"response_id":"a","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":10,"output_tokens":7}}}"#]), cutoff: long)
+            #"{"type":"token_usage_record","timestamp":"2026-12-22T10:00:02.000Z","payload":{"response_id":"a","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":10,"output_tokens":7}}}"#]), cutoff: long).records
         check(x.first?.input == 30 && x.first?.cacheRead == 60 && x.first?.cacheWrite == 10 && x.first?.model == "gpt-6.1-terra", "Codex: cached tokens aren't counted twice")
         let g = TokenScanner.parseCopilot(log("events.jsonl", [
-            #"{"type":"session.usage_record","timestamp":"2026-12-22T10:00:02.000Z","data":{"usage":{"model":"claude-sonnet-5.5","inputTokens":100,"cacheReadTokens":80,"cacheWriteTokens":5,"outputTokens":9,"accounting":{"usageId":"u"}}}}"#]), cutoff: long, projects: ["session-1": "atlas"])
+            #"{"type":"session.usage_record","timestamp":"2026-12-22T10:00:02.000Z","data":{"usage":{"model":"claude-sonnet-5.5","inputTokens":100,"cacheReadTokens":80,"cacheWriteTokens":5,"outputTokens":9,"accounting":{"usageId":"u"}}}}"#]), cutoff: long, projects: ["session-1": "atlas"]).records
+        // A log that grows is read on from where the last scan stopped.
+        func more(_ u: URL, _ s: String) { if let f = try? FileHandle(forWritingTo: u) { f.seekToEndOfFile(); f.write(Data(s.utf8)); try? f.close() } }
+        let codexUsage = { (id: String) in #"{"type":"token_usage_record","timestamp":"2026-12-22T10:00:09.000Z","payload":{"response_id":"\#(id)","usage":{"input_tokens":5,"output_tokens":1}}}"# }
+        let growing = log("grow.jsonl", [#"{"type":"turn_context","payload":{"model":"gpt-6.1-terra","cwd":"/Users/me/docs"}}"#, codexUsage("a"), String(codexUsage("b").prefix(40))])
+        let part1 = TokenScanner.parseCodex(growing, cutoff: long)
+        more(growing, String(codexUsage("b").dropFirst(40)) + "\n")
+        let part2 = TokenScanner.parseCodex(growing, cutoff: long, from: part1.resume)
+        check(part1.records.map(\.id) == ["a"] && part2.records.map(\.id) == ["b"] && !part2.fresh && part2.records.first?.model == "gpt-6.1-terra" && part2.records.first?.project == "docs", "a growing log is read on, a half-written line too")
+        check(TokenScanner.parseCodex(growing, cutoff: long, from: part2.resume).records.isEmpty, "nothing new, nothing read")
+        try? Data((codexUsage("z") + "\n" + String(repeating: codexUsage("y") + "\n", count: 9)).utf8).write(to: growing)
+        let redone = TokenScanner.parseCodex(growing, cutoff: long, from: part2.resume)
+        check(redone.fresh && redone.records.first?.id == "z", "a rewritten one starts over")
         check(g.first?.input == 15 && g.first?.output == 9 && g.first?.project == "atlas", "Copilot: same, with the project looked up")
 
         print("Agents")
