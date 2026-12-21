@@ -328,8 +328,7 @@ struct SoundButton: View {
 
     var body: some View {
         Button { open.toggle() } label: {
-            Label("Music", systemImage: player.isPlaying ? "music.note" : "music.note")
-                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+            Label("Music", systemImage: player.isPlaying ? "waveform" : "music.note")
         }
         .help(player.isPlaying ? "Playing \(player.track.title)" : "Background music")
         .popover(isPresented: $open, arrowEdge: .bottom) { SoundPanel().frame(width: 320) }
@@ -368,7 +367,6 @@ struct SoundPanel: View {
                             Spacer()
                             if on && player.isPlaying {
                                 Image(systemName: "waveform").foregroundStyle(Theme.current.accent)
-                                    .symbolEffect(.variableColor.iterative, isActive: true)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 6)

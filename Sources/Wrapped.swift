@@ -77,7 +77,7 @@ struct WrappedCard: View {
                         Text(s.range).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
-                    DaybenchMark(animated: false).frame(width: 44, height: 44)
+                    DaybenchMark().frame(width: 44, height: 44)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {

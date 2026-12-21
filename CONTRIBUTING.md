@@ -23,7 +23,7 @@ Thanks for helping. Daybench aims to be the one app people reach for when their 
 - **No private APIs, SMC writes or kernel extensions.**
 - **Keep data local.** Anything a tool stores goes in `~/Library/Application Support/Daybench`. Nothing is sent over the network unless the person starts it.
 - **Don't interrupt calls.** Send reminders through `NudgeCenter.post`, which holds them during a call. Pass `answering: true` only for something the person just asked for.
-- **Stay light.** Don't add timers that run while the tool isn't on screen. Decorative animation should use `Motion.shared` so it slows down when Daybench is in the background.
+- **Stay light.** Don't add timers that run while the tool isn't on screen. Don't add decorative animation: moving things behind glass costs battery.
 
 ## Writing
 

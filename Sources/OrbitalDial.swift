@@ -277,8 +277,7 @@ struct NowComet: View {
     var size: CGFloat
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: Motion.shared.interval(front: 1.0 / 8.0, back: 1.0), paused: Motion.shared.paused)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
+        TimelineView(.everyMinute) { tl in
             Canvas { ctx, _ in
                 let cal = Calendar.current
                 let comps = cal.dateComponents([.hour, .minute, .second], from: tl.date)
@@ -295,9 +294,8 @@ struct NowComet: View {
                     ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Ink.c))
                 }
                 let head = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius)
-                let pulse = 1 + 0.35 * sin(t * 2.4)
                 ctx.opacity = 0.35
-                let g = 11 * pulse
+                let g = 12.0
                 ctx.fill(Path(ellipseIn: CGRect(x: head.x - g, y: head.y - g, width: g * 2, height: g * 2)),
                          with: .radialGradient(Gradient(colors: [Ink.c, .clear]), center: head, startRadius: 0, endRadius: g))
                 ctx.opacity = 1
@@ -308,7 +306,7 @@ struct NowComet: View {
     }
 }
 
-/// Top apps as glowing planets drifting around an inner orbit.
+/// Top apps as glowing planets around an inner orbit.
 struct Planets: View {
     @Environment(UsageStore.self) private var store
     var apps: [AppUsage]
@@ -317,35 +315,31 @@ struct Planets: View {
     @Binding var hover: String?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: Motion.shared.interval(front: 1.0 / 8.0, back: 1.0), paused: Motion.shared.paused)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            GeometryReader { geo in
-                let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-                ZStack {
-                    Circle()
-                        .stroke(Ink.o(0.08), style: StrokeStyle(lineWidth: 1, dash: [2, 6]))
-                        .frame(width: radius * 2, height: radius * 2)
-                        .position(c)
-                    ForEach(Array(apps.enumerated()), id: \.element.bundleID) { i, app in
-                        let n = Double(max(apps.count, 1))
-                        let a = Double(i) / n * 2 * .pi + t * 0.035 - .pi / 2
-                        let wobble = 1 + 0.03 * sin(t * 0.7 + Double(i))
-                        let share = total > 0 ? app.seconds / total : 0
-                        let d = radius * (0.19 + 0.3 * CGFloat(sqrt(share)))
-                        let hovered = hover == app.bundleID
-                        let selected = store.selectedApp == app.bundleID
-                        // Hover and tap go on the planet itself, before .position: after it they'd cover the whole dial.
-                        Planet(app: app, diameter: d, hovered: hovered || selected)
-                            .contentShape(Circle())
-                            .onHover { inside in
-                                withAnimation(.spring(duration: 0.3)) { hover = inside ? app.bundleID : (hover == app.bundleID ? nil : hover) }
-                            }
-                            .onTapGesture {
-                                withAnimation(.smooth) { store.selectedApp = selected ? nil : app.bundleID }
-                            }
-                            .help(selected ? "Click to show the whole day" : "Click to follow \(AppCatalog.shared.name(for: app.bundleID)) on the dial")
-                            .position(x: c.x + cos(a) * radius * wobble, y: c.y + sin(a) * radius * wobble)
-                    }
+        GeometryReader { geo in
+            let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            ZStack {
+                Circle()
+                    .stroke(Ink.o(0.08), style: StrokeStyle(lineWidth: 1, dash: [2, 6]))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(c)
+                ForEach(Array(apps.enumerated()), id: \.element.bundleID) { i, app in
+                    let n = Double(max(apps.count, 1))
+                    let a = Double(i) / n * 2 * .pi - .pi / 2
+                    let share = total > 0 ? app.seconds / total : 0
+                    let d = radius * (0.19 + 0.3 * CGFloat(sqrt(share)))
+                    let hovered = hover == app.bundleID
+                    let selected = store.selectedApp == app.bundleID
+                    // Hover and tap go on the planet itself, before .position: after it they'd cover the whole dial.
+                    Planet(app: app, diameter: d, hovered: hovered || selected)
+                        .contentShape(Circle())
+                        .onHover { inside in
+                            withAnimation(.spring(duration: 0.3)) { hover = inside ? app.bundleID : (hover == app.bundleID ? nil : hover) }
+                        }
+                        .onTapGesture {
+                            withAnimation(.smooth) { store.selectedApp = selected ? nil : app.bundleID }
+                        }
+                        .help(selected ? "Click to show the whole day" : "Click to follow \(AppCatalog.shared.name(for: app.bundleID)) on the dial")
+                        .position(x: c.x + cos(a) * radius, y: c.y + sin(a) * radius)
                 }
             }
         }

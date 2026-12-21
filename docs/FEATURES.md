@@ -165,4 +165,4 @@ Closing the window leaves Daybench in the menu bar without a Dock icon. The pane
 
 ## Appearance
 
-Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid. Backgrounds slow down when another app is in front, stop when the window is hidden, and hold still when Reduce Motion is on.
+Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid. Backgrounds are still pictures, to save battery.

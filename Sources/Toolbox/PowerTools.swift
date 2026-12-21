@@ -90,7 +90,6 @@ struct KeepAwakeView: View {
                         Image(systemName: awake.isOn ? "cup.and.heat.waves.fill" : "moon.zzz.fill")
                             .font(.system(size: 30, weight: .medium))
                             .foregroundStyle(awake.isOn ? ToolID.keepAwake.tint : Ink.o(0.45))
-                            .symbolEffect(.breathe, isActive: awake.isOn)
                         Text(awake.isOn ? (awake.remaining.map(Fmt.clock) ?? "∞") : "Off")
                             .font(.system(size: 26, weight: .regular, design: t.numeralDesign)).monospacedDigit()
                             .foregroundStyle(Ink.c).contentTransition(.numericText())

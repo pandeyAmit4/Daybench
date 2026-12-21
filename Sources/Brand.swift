@@ -73,8 +73,6 @@ enum Brand {
 /// The Daybench mark: a sun rising over a bench, its rays colored like the stretches of a day.
 /// Rays breathe gently while the app is in front and hold still otherwise.
 struct DaybenchMark: View {
-    var animated = true
-
     static let rays: [(Color, Double)] = [
         (Color(red: 1.00, green: 0.74, blue: 0.40), 0.55), (Color(red: 1.00, green: 0.55, blue: 0.45), 0.85),
         (Color(red: 1.00, green: 0.45, blue: 0.80), 0.75), (Color(red: 0.62, green: 0.50, blue: 1.00), 1.00),
@@ -82,16 +80,13 @@ struct DaybenchMark: View {
         (Color(red: 0.30, green: 0.92, blue: 0.66), 0.60)]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !animated || !Motion.shared.active || Motion.shared.paused)) { tl in
-            let time = animated ? tl.date.timeIntervalSinceReferenceDate : 0
-            Canvas { ctx, size in
-                Self.draw(in: &ctx, size: size, time: time, bench: Theme.current.isLight ? Ink.c : .white)
-            }
+        Canvas { ctx, size in
+            Self.draw(in: &ctx, size: size, bench: Theme.current.isLight ? Ink.c : .white)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
     }
 
-    static func draw(in ctx: inout GraphicsContext, size: CGSize, time: Double, bench: Color) {
+    static func draw(in ctx: inout GraphicsContext, size: CGSize, bench: Color) {
         let s = min(size.width, size.height)
         let o = CGPoint(x: (size.width - s) / 2, y: (size.height - s) / 2)
         func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: o.x + x * s, y: o.y + y * s) }
@@ -99,8 +94,7 @@ struct DaybenchMark: View {
 
         for (i, ray) in rays.enumerated() {
             let a = Double.pi * (1 - (Double(i) + 0.5) / Double(rays.count))
-            let breathe = time == 0 ? 1 : 0.86 + 0.14 * sin(time * 1.3 + Double(i) * 0.9)
-            let r0 = 0.235, r1 = r0 + 0.205 * ray.1 * breathe
+            let r0 = 0.235, r1 = r0 + 0.205 * ray.1
             var path = Path()
             path.move(to: p(cx + cos(a) * r0, cy - sin(a) * r0))
             path.addLine(to: p(cx + cos(a) * r1, cy - sin(a) * r1))

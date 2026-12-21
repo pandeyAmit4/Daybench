@@ -1,19 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// Themed living background.
-/// - A flowing mesh of the theme's light, drifting slowly.
-/// - A signature layer per theme: aurora curtains, rising embers with sun rays, nebula with
-///   shooting stars, or drifting bokeh on paper.
-/// - A parallax star field that follows the pointer.
+/// The light theme's background, and the fallback where the GPU galaxy isn't available: a mesh of the theme's light
+/// with a signature layer on top (aurora curtains, embers, nebula or bokeh on paper). A still picture.
 /// `mood` (0…1, the focus score) gently raises the light when you're focused.
-/// Runs at 30 fps while Daybench is in front, slows to a crawl behind other apps, and stops under Reduce Motion.
 struct CosmosBackground: View {
     var mood: Double
-    private var pointer: CGPoint { motion.pointer }   // -1…1
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var motion = Motion.shared
 
     struct Star { var p: CGPoint; var r: CGFloat; var phase: Double; var depth: Double; var bright: Bool }
     struct Mote { var x: Double; var speed: Double; var sway: Double; var phase: Double; var size: CGFloat; var depth: Double }
@@ -44,16 +36,13 @@ struct CosmosBackground: View {
 
     var body: some View {
         let theme = Theme.current
-        TimelineView(.animation(minimumInterval: motion.interval(front: 1.0 / 15.0), paused: reduceMotion || motion.paused)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            ZStack {
-                theme.base
-                mesh(t, theme)
-                    .offset(x: pointer.x * -14, y: pointer.y * -10)
-                signature(t, theme)
-                if theme.stars { starfield(t, theme) }
-                if theme.isLight { paperGrain } else { vignette }
-            }
+        let t = 42.0    // the moment it shows
+        ZStack {
+            theme.base
+            mesh(t, theme)
+            signature(t, theme)
+            if theme.stars { starfield(t, theme) }
+            if theme.isLight { paperGrain } else { vignette }
         }
         .drawingGroup()
         .ignoresSafeArea()
@@ -133,7 +122,6 @@ struct CosmosBackground: View {
             }
         }
         .blur(radius: 10)
-        .offset(x: pointer.x * -22, y: pointer.y * -8)
     }
 
     /// Slow sun rays fanning from beyond the top-right corner.
@@ -165,8 +153,8 @@ struct CosmosBackground: View {
                 let life = (t * m.speed + m.phase / 6.28).truncatingRemainder(dividingBy: 1)
                 let y = rising ? (1.05 - life * 1.1) : (0.5 + 0.5 * sin(t * m.speed * 2 + m.phase))
                 let x = m.x + m.sway * sin(t * 0.4 + m.phase) + (rising ? 0 : t * m.speed * 0.3).truncatingRemainder(dividingBy: 1)
-                let px = CGFloat(x.truncatingRemainder(dividingBy: 1)) * size.width + pointer.x * CGFloat(m.depth) * 26
-                let py = CGFloat(y) * size.height + pointer.y * CGFloat(m.depth) * 18
+                let px = CGFloat(x.truncatingRemainder(dividingBy: 1)) * size.width
+                let py = CGFloat(y) * size.height
                 let fade = rising ? sin(life * .pi) : 0.6
                 let flicker = rising ? (0.7 + 0.3 * sin(t * 6 + m.phase * 9)) : 1
                 let r = m.size * CGFloat(0.6 + m.depth * 0.6)
@@ -213,8 +201,8 @@ struct CosmosBackground: View {
                 let c = theme.glows[i % theme.glows.count]
                 let x = (b.x + t * b.speed * 0.2).truncatingRemainder(dividingBy: 1.3) - 0.15
                 let y = 0.5 + 0.42 * sin(t * b.speed + b.phase)
-                let px = CGFloat(x) * size.width + pointer.x * CGFloat(b.depth) * 30
-                let py = CGFloat(y) * size.height + pointer.y * CGFloat(b.depth) * 20
+                let px = CGFloat(x) * size.width
+                let py = CGFloat(y) * size.height
                 let r = b.size * CGFloat(0.8 + 0.2 * sin(t * 0.3 + b.phase))
                 ctx.opacity = 0.18 + 0.12 * b.depth
                 ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)),
@@ -228,8 +216,8 @@ struct CosmosBackground: View {
     private func starfield(_ t: Double, _ theme: Theme) -> some View {
         Canvas { ctx, size in
             for s in Self.stars {
-                let x = s.p.x * size.width + pointer.x * CGFloat(s.depth) * 22
-                let y = s.p.y * size.height + pointer.y * CGFloat(s.depth) * 16
+                let x = s.p.x * size.width
+                let y = s.p.y * size.height
                 let tw = 0.55 + 0.45 * sin(t * (0.5 + s.depth) + s.phase)
                 let r = s.r * CGFloat(0.55 + s.depth * 0.5)
                 ctx.opacity = tw * (0.25 + s.depth * 0.55)

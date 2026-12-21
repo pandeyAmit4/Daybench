@@ -49,7 +49,7 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 | `Permissions.swift`, `SettingsView.swift` | Setup, permissions, settings |
 | `Wrapped.swift` | The shareable weekly card |
 | `Theme.swift`, `Brand.swift` | Colors, surfaces, name, the move from Orbit |
-| `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | Backgrounds and animation limits |
+| `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | Still backgrounds, and whether the window can be seen |
 | `Soundscape.swift` | Generated music |
 | `Toolbox/` | The tools. `ToolboxCore.swift` registers them |
 
@@ -63,7 +63,7 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 
 **The floating bars must not activate the app.** The command bar and the clipboard bar are non-activating panels that take the keyboard while your app stays in front. Calling `NSApp.activate()` there would steal focus.
 
-**Animation has a budget.** Decorative motion asks `Motion.shared` for its frame rate and stops when it's `paused`. While a panel covers the window, `Motion.shared.covered` pauses what's behind it.
+**No decorative animation.** Anything that moves behind glass makes macOS blur it again for every frame, which costs battery. Backgrounds are still pictures. Move something only when it tells the person something (the stretch figure they're following, a card that just arrived, a short transition after a click), and stop when it's done or `Motion.shared.paused`.
 
 **The key listener has its own thread.** While "Press ⌘Q twice" or the wheel switch is on, macOS sends events through `InputTap`. Slow work there would make the whole Mac feel slow, so it only compares and passes on. With both off, it doesn't exist.
 

@@ -119,7 +119,6 @@ struct BurnMeterView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: s.active ? "flame.fill" : "flame")
                     .foregroundStyle(s.active ? Theme.hex(0xFF8A3D) : .secondary)
-                    .symbolEffect(.variableColor.iterative, isActive: s.active && !compact)
                 Text("AI burn").font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Text(s.active ? "\(Fmt.tokens(Int(s.perMinute)))/min" : "Idle")

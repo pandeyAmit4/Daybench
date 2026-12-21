@@ -329,7 +329,7 @@ final class NudgeCenter {
 
     /// Renders the nudge's artwork to a PNG that macOS shows as the banner's thumbnail.
     private func attachment(for n: Nudge) -> UNNotificationAttachment? {
-        let art = NudgeArt(kind: n.kind, detail: n.detail, size: 120, animated: false)
+        let art = NudgeArt(kind: n.kind, detail: n.detail, size: 120)
             .padding(20)
             .background(Theme.current.base)
             .environment(\.colorScheme, Theme.current.isLight ? .light : .dark)
@@ -389,7 +389,7 @@ struct NudgeCardView: View {
         let tint = n.kind.tint
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return HStack(alignment: .top, spacing: 14) {
-            NudgeArt(kind: n.kind, detail: n.detail, size: 62, animated: true, live: true)
+            NudgeArt(kind: n.kind, detail: n.detail, size: 62, animated: true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(n.kind == .info ? Brand.name.uppercased() : "\(Brand.name.uppercased()) · \(n.kind.label.uppercased())")
@@ -471,14 +471,12 @@ struct NudgeArt: View {
     var kind: NudgeKind
     var detail: String?
     var size: CGFloat
-    var animated = true
-    /// The reminder card runs at full rate while it's on screen; elsewhere art follows the window's motion budget.
-    var live = false
+    /// Only the reminder card moves, for the few seconds it's on screen.
+    var animated = false
 
     var body: some View {
         if animated {
-            TimelineView(.animation(minimumInterval: live ? 1.0 / 30.0 : Motion.shared.interval(front: 1.0 / 24.0, back: 1.0 / 3.0),
-                                    paused: !live && Motion.shared.paused)) { tl in
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tl in
                 frame(tl.date.timeIntervalSinceReferenceDate)
             }
             .frame(width: size, height: size)
@@ -553,7 +551,7 @@ struct WaterGlass: View, Animatable {
     var fill: Double
     var color: Color
     var lineWidth: CGFloat = 2
-    var time: Double? = nil      // pass a time to draw one frame without its own timeline
+    var time = 1.2      // which moment of the waves to draw
 
     var animatableData: Double {
         get { fill }
@@ -561,13 +559,7 @@ struct WaterGlass: View, Animatable {
     }
 
     var body: some View {
-        if let time {
-            canvas(time)
-        } else {
-            TimelineView(.animation(minimumInterval: Motion.shared.interval(front: 1.0 / 24.0, back: 1.0 / 3.0), paused: Motion.shared.paused)) { tl in
-                canvas(tl.date.timeIntervalSinceReferenceDate)
-            }
-        }
+        canvas(time)
     }
 
     private func canvas(_ t: Double) -> some View {

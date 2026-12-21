@@ -31,11 +31,6 @@ struct ContentView: View {
                 IsolatedCosmos(mood: mood, themeID: store.themeID).ignoresSafeArea()
             }
         }
-        .onContinuousHover { phase in
-            if case .active(let p) = phase, let w = NSApp.keyWindow?.contentView?.bounds.size {
-                Motion.shared.pointer = CGPoint(x: p.x / max(w.width, 1) * 2 - 1, y: p.y / max(w.height, 1) * 2 - 1)
-            }
-        }
         .id(store.themeID + (store.glassSurfaces ? "-glass" : "-solid"))
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .tint(theme.accent)

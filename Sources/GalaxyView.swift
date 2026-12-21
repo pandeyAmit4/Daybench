@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 import MetalKit
 
-/// The dark themes' background, drawn on the GPU: layered nebula with parallax, a tilted spiral galaxy
-/// with dust lanes and resolved stars, five depths of stars that drift and follow the pointer at different
-/// speeds, and the occasional shooting star. Costs almost no CPU; the shader is compiled once at launch.
+/// The dark themes' background, drawn on the GPU: layered nebula, a tilted spiral galaxy with dust lanes and
+/// resolved stars, and five depths of stars. It's a still picture, drawn again only when the window's size or the
+/// theme changes, so it costs nothing while it's on screen.
 struct GalaxyBackground: NSViewRepresentable {
     var mood: Double
     var themeID: String
@@ -49,10 +49,8 @@ final class GalaxyMTKView: MTKView, MTKViewDelegate {
 
     private var uniforms = GalaxyUniforms()
     private var queue: MTLCommandQueue?
-    private var pointer = SIMD2<Float>(0, 0)
-    private let startTime = CACurrentMediaTime()
-    private var frozenTime: Float?
-    private var governor: Timer?
+    /// The moment the picture shows. Another number gives another sky.
+    private let moment: Float = 42
     /// Points, not Retina pixels: the background is soft and sits behind glass, and this quarters the GPU work.
     private let renderScale: CGFloat = 1.0
 
@@ -62,16 +60,12 @@ final class GalaxyMTKView: MTKView, MTKViewDelegate {
         colorPixelFormat = .bgra8Unorm
         framebufferOnly = true
         autoResizeDrawable = false
-        preferredFramesPerSecond = 20
+        isPaused = true
+        enableSetNeedsDisplay = true
         queue = device?.makeCommandQueue()
-        governor = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.govern() }
-        }
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    deinit { governor?.invalidate() }
 
     /// Never takes clicks: it's only a background.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -79,20 +73,7 @@ final class GalaxyMTKView: MTKView, MTKViewDelegate {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         drawableSize = CGSize(width: max(1, newSize.width * renderScale), height: max(1, newSize.height * renderScale))
-    }
-
-    /// Smooth in front, a slow drift behind other apps, stopped when the window can't be seen.
-    private func govern() {
-        let m = Motion.shared
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if reduce {
-            if frozenTime == nil { frozenTime = Float(CACurrentMediaTime() - startTime) }
-            preferredFramesPerSecond = 1
-        } else {
-            frozenTime = nil
-            preferredFramesPerSecond = m.active ? 20 : 4
-        }
-        isPaused = m.paused
+        needsDisplay = true
     }
 
     func apply(_ t: Theme, mood: Double) {
@@ -109,6 +90,7 @@ final class GalaxyMTKView: MTKView, MTKViewDelegate {
         uniforms.params.w = t.stars ? 1 : 0
         uniforms.params3.x = Float(t.glowStrength)
         uniforms.params3.y = t.stars ? 1 : 0
+        needsDisplay = true
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -118,11 +100,8 @@ final class GalaxyMTKView: MTKView, MTKViewDelegate {
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let buffer = queue.makeCommandBuffer(),
               let enc = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-        // Ease the pointer so the parallax glides rather than jumps.
-        let target = MainActor.assumeIsolated { SIMD2<Float>(Float(Motion.shared.pointer.x), Float(Motion.shared.pointer.y)) }
-        pointer += (target - pointer) * 0.12
-        uniforms.params.x = frozenTime ?? Float(CACurrentMediaTime() - startTime)
-        uniforms.params2 = SIMD4(Float(drawableSize.width), Float(drawableSize.height), pointer.x, -pointer.y)
+        uniforms.params.x = moment
+        uniforms.params2 = SIMD4(Float(drawableSize.width), Float(drawableSize.height), 0, 0)
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<GalaxyUniforms>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -239,21 +218,6 @@ enum GalaxyShader {
                     }
                     col += sc * s * mix(0.5, 1.1, z);
                 }
-            }
-
-            // A shooting star every so often.
-            float slot = floor(t / 9.0);
-            float lt = t - slot * 9.0;
-            if (lt < 1.2 && hash21(float2(slot, 5.0)) > 0.35) {
-                float2 a0 = float2(hash21(float2(slot, 1.0)) * 1.6 - 0.4, 0.15 + hash21(float2(slot, 2.0)) * 0.35);
-                float2 dir = normalize(float2(-1.0, -0.42));
-                float2 head = a0 + dir * lt * 0.85;
-                float2 tail = head - dir * 0.24;
-                float2 pa = p - tail, ba = head - tail;
-                float hh = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-                float dist = length(pa - ba * hh) * res.y;
-                float fade = smoothstep(0.0, 0.12, lt) * smoothstep(1.2, 0.7, lt);
-                col += u.star.rgb * exp(-dist * dist / 2.2) * hh * hh * fade;
             }
         }
 
