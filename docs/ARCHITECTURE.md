@@ -1,0 +1,90 @@
+# Architecture
+
+Daybench is one SwiftUI app of about 18,000 lines, compiled directly with `swiftc`. There is no Xcode project and there are no packages.
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph Sources of data
+    ST[Screen Time and Biome logs]
+    LT[Live tracker]
+    AI[AI tool logs]
+  end
+  ST --> US[UsageStore]
+  LT --> US
+  AI --> TS[TokenStore]
+  US --> P[Pages]
+  TS --> P
+  US --> L[Limits and reminders]
+  TS --> B[Burn meter]
+  TS --> T[Timesheets]
+  L --> N[Reminder cards]
+  B --> N
+```
+
+State lives in a few `@MainActor @Observable` singletons. Slow work, such as reading logs or running `git`, happens in detached tasks that hand back plain values.
+
+## Where things are
+
+| File | Holds |
+|---|---|
+| `DaybenchApp.swift` | App, menus, menu bar item, window and Dock behavior |
+| `Chrome.swift` | Window layout, sidebar, toolbar, source switcher |
+| `UsageStore.swift` | Screen time state: chosen source, day, week, open panels |
+| `DataSources.swift` | Readers for Screen Time, Knowledge and Biome |
+| `LiveTracker.swift` | Records the app in front. Also the sample data |
+| `Models.swift` | Categories and `StatsEngine`, which works out scores |
+| `Screens.swift`, `Cards.swift`, `OrbitalDial.swift` | Today, Week and the menu bar panel |
+| `TokenUsage.swift` | Log parsers, `TokenStore`, sample tokens |
+| `TokenCost.swift` | Model prices, estimated cost, the daily budget |
+| `AgentWatch.swift` | Notices when an AI agent has finished its turn |
+| `TokenCards.swift`, `BurnMeter.swift`, `StackScreen.swift` | AI & Code |
+| `ToolsStore.swift`, `ToolsScreen.swift` | Focus sessions, limits, goals |
+| `Wellness*.swift`, `Coach.swift`, `StretchFigure.swift` | Water, stretches, eyes |
+| `Nudge.swift` | Reminder cards and banners |
+| `CallWatch.swift` | Knows when you're on a call |
+| `CommandBar.swift` | `FloatingBar`, the command bar and its commands |
+| `Shortcuts.swift` | Every shortcut that works from any app: recording, clash checks, registering |
+| `Permissions.swift`, `SettingsView.swift` | Setup, permissions, settings |
+| `Wrapped.swift` | The shareable weekly card |
+| `Theme.swift`, `Brand.swift` | Colors, surfaces, name, the move from Orbit |
+| `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | Backgrounds and animation limits |
+| `Soundscape.swift` | Generated music |
+| `Toolbox/` | The tools. `ToolboxCore.swift` registers them |
+
+## Things worth knowing
+
+**The usage logs are undocumented.** Screen Time and Biome files are private formats, worked out by reading them. A macOS update can change them. Each reader reports a status instead of crashing, and live tracking always works.
+
+**Token files are parsed once.** `TokenScanner` remembers each file's size and modification time and re-reads only what changed. If you change `TokenRecord` or a parser, raise `Cache.version`.
+
+**Put hover and tap modifiers before `.position()` or `.offset()`.** After them, the hit area covers the whole parent, and the last item drawn catches every click.
+
+**The floating bars must not activate the app.** The command bar and the clipboard bar are non-activating panels that take the keyboard while your app stays in front. Calling `NSApp.activate()` there would steal focus.
+
+**Animation has a budget.** Decorative motion asks `Motion.shared` for its frame rate and stops when it's `paused`. While a panel covers the window, `Motion.shared.covered` pauses what's behind it.
+
+**The key listener has its own thread.** While "Press ⌘Q twice" or the wheel switch is on, macOS sends events through `InputTap`. Slow work there would make the whole Mac feel slow, so it only compares and passes on. With both off, it doesn't exist.
+
+**Prices go out of date.** To update them, change the table and the `checked` date in `TokenCost.swift`. An unknown model must stay unpriced, never free.
+
+**It runs for days.** Daybench starts at login and stays in the menu bar. Handle midnight, clock changes, sleep and lock, and don't do regular work for a window nobody can see.
+
+**One way to delete.** Anything that removes files goes through `TrashReviewSheet`. The only exception is an app that needs an administrator, which is moved to the Trash with a macOS password prompt.
+
+**It can't be sandboxed**, so it can't be on the Mac App Store. See [SECURITY.md](../SECURITY.md).
+
+## Sample data
+
+`--demo`, or Settings → Data & Access → Show sample data, fills Today, Week, AI & Code, Timesheets, Wrapped and the clipboard with made-up content. Water, limits and system tools still show your own. Use it for screenshots.
+
+## Tests
+
+```bash
+./test.sh
+```
+
+It compiles the sources with `Tests/Tests.swift` in place of the app. The first run takes about half a minute, later ones a few seconds. It covers daily stats (including days when the clocks change), the AI log parsers, prices and budgets, agents, the command bar and calculator, shortcuts, window positions, world clock, calls, leftover files, startup items, Tidy Folders and the Converter. Nothing visual has tests yet.
+
+New tests need code that takes plain input and returns plain output. Don't touch `UsageStore.shared` or other singletons there: they read and write your real Daybench data.

@@ -1,0 +1,168 @@
+# Features
+
+Everything Daybench does, and how each number is worked out. For the short version, see the [README](../README.md).
+
+## Insights
+
+### Today
+
+A 24-hour dial of screen time, colored by category. Hover over an hour, or click an app to see only its time.
+
+- **Focus score (0 to 100):** the share of your time spent in focused apps. Each category has a weight: Build, Work and Create count fully, AI 0.9, Browse 0.45, Connect 0.4, Social 0.05 and Play 0. System time is left out. More than 20 app switches an hour lowers the score, by 18% at most.
+- **Deep work:** time in Build, Work, Create and AI apps.
+- **Longest run:** the longest stretch of deep work, allowing detours under 90 seconds and gaps under 2 minutes.
+
+### Week
+
+Seven days side by side. Click a day to open it. The week's focus score is weighted by each day's hours, so a short Sunday doesn't count as much as a long Monday.
+
+### Data sources
+
+Switch between them at the top of Today and Week. **Save as default** keeps your choice.
+
+| Source | What it is | Good to know |
+|---|---|---|
+| Automatic | The most complete source available | The usual choice |
+| Screen Time | macOS's own app-usage log | Needs Full Disk Access |
+| Knowledge store | An older macOS usage database | Can have gaps |
+| Biome focus log | Which app was in front | Counts idle time, so totals run high |
+| Live tracking | Recorded by Daybench | No permission, starts the day you install |
+
+### AI & Code
+
+- **Tokens** by tool, project and model, split into new input, cache reads, cache writes and output. Requests that appear in more than one log are counted once. Covers the last 30 days.
+- **Estimated cost:** what those tokens would cost at the public API prices of Anthropic and OpenAI, including cheaper cache reads, long-context rates and fast mode. The prices are in `Sources/TokenCost.swift`, last checked in December 2026. Antigravity and models without a known price are left out, never counted as free. On a subscription it's a measure of use, not your bill.
+- **Daily budget:** in dollars or tokens. The suggestions come from your own last two weeks. You get a card at 80% and at 100%, once each a day. Daybench can't stop your AI tools.
+- **Your turn:** when Claude Code, Codex or Copilot CLI finishes after working for 2 minutes or more, you get a card that opens the app it probably runs in. macOS doesn't say which window that is, so with two terminals open it can pick the wrong one. Change the minimum, or turn it off, from the bell on the Agents card.
+- **AI burn:** tokens per minute over the last 10 minutes, and which sessions are running. It refreshes every minute while a tool is busy, and every five minutes otherwise.
+- **Claude window:** an estimate. It assumes a 5-hour window that opens on the hour of your first request. Daybench can't see Anthropic's own limits, or use on other devices.
+- **Runaway warning:** a session that has run for 45 minutes without a 5-minute pause, at 4 or more requests a minute.
+- **AI ↔ code loop:** how often you move between an assistant and your editor.
+- **Workspaces:** open a set of apps with one click.
+
+| Tool | Read from |
+|---|---|
+| Claude Code | `~/.claude/projects` |
+| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions`. Compressed logs need `zstd` (`brew install zstd`) |
+| Antigravity | `~/.gemini/antigravity`, `~/.gemini/antigravity-cli` |
+| Copilot CLI | `~/.copilot` |
+
+Cursor, Copilot in VS Code and the Claude chat app don't keep complete token counts on your Mac, so they aren't included.
+
+### Your week, wrapped
+
+A card with your screen time, focus score, longest run, AI tokens and top apps. Copy it, save it as a PNG or share it. App names appear; project names don't.
+
+## Wellbeing
+
+### Focus
+
+- **Focus sessions** of any length. Shielded categories are hidden when you switch to them.
+- **App limits** for one app or a whole category. You get a warning at 80%. When time's up the app is hidden each time it comes to the front, and you can take 15 more minutes. You can turn hiding off for any limit.
+- **Daily goals** for screen time and deep work, a break reminder and a wind-down nudge.
+- **Reports:** a day or week as CSV, or a summary to paste into a journal.
+
+### Wellness
+
+- **Water:** glasses against a daily goal, with reminders.
+- **Stretches:** 15 of them in 5 routines, shown by an animated figure in time with the countdown. Reminders follow active time, and five minutes away resets the clock. If the break reminder in Focus is on too, you get one card, not two.
+- **Eyes:** 20-20-20 breaks.
+
+Reminders appear as cards with buttons, as macOS banners, or both.
+
+### Quiet during calls
+
+While another app uses your microphone or camera, reminders wait and no app gets hidden, not even one that's over its limit. They arrive a minute after the call ends, with current numbers, and water, stretch and eye reminders come one at a time. Things you ask for, like Text Grab results, still appear.
+
+Dictation and voice recording count as a call too. If you join with your microphone released and your camera off, Daybench can't tell. Turn it off in Settings → Reminders.
+
+### Music
+
+Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generated as they play, so they never loop and there's nothing to download.
+
+## Toolbox
+
+| Tool | Details |
+|---|---|
+| **Keep Awake** | 15 minutes to 8 hours, until midnight, or until you turn it off. Can let the screen turn off |
+| **Windows** | Halves, thirds, quarters, full, centered, next display, and put it back. Press left, right or center again to step through a half, two thirds and a third. Off until you turn it on. Needs Accessibility |
+| **Sound** | Switch output and input, set the volume, and keep your chosen microphone when headphones connect |
+| **Keyboard & Mouse** | ⌘Q has to be pressed twice, and the mouse wheel can scroll the other way from the trackpad. Both are off at first. The Magic Mouse counts as a trackpad. Needs Accessibility |
+| **World Clock** | Drag along a day to compare another time everywhere, then copy the times. Pin it to see the clocks in the menu bar |
+| **Battery** | Charge, health, cycles, temperature, charger, and which apps are stopping sleep |
+| **Clipboard** | Search and pins. Off by default. Skips items marked concealed or transient. See [Paste from history](#paste-from-history) |
+| **Text Grab** | From a selected area, a copied screenshot or an image file. Uses Apple's Vision on your Mac |
+| **Color Picker** | HEX, RGB, HSL, SwiftUI and Tailwind |
+| **Storage** | Space by folder, large files, old downloads |
+| **Uninstaller** | See below |
+| **Tidy Folders** | Sorts loose files into Images, Documents, Audio & Video, Installers & Archives and Other. You see the plan first. Folders, new files and unfinished downloads stay put, nothing is overwritten, and you can undo it later |
+| **Converter** | Images to JPEG, PNG or HEIC, with a size limit; smaller PDFs; videos to MP4. The original stays, and location and camera details are left out |
+| **Startup Items** | Every helper that starts at login or with your Mac, and which ones belong to apps that are gone. Switching one off is remembered by macOS and can be undone. Ones for the whole Mac need your password |
+| **Disks** | Eject one or all, and see what's using a disk that won't eject |
+| **Quick Fixes** | Restart Finder, the Dock or the menu bar; flush DNS; fix lost sound; rebuild Spotlight; hidden Finder, Dock and screenshot settings |
+| **System Pulse** | CPU, memory and network with the busiest processes |
+| **Network** | macOS's own speed and responsiveness test, Wi-Fi signal, local addresses |
+| **Ports** | What's listening, from which folder, with buttons to open or stop it |
+| **Timesheets** | See below |
+| **Health Check** | See below |
+
+### Uninstaller
+
+**Remove an app** finds the app's settings, caches and helpers by its exact ID and shows them all before anything moves. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
+
+**Leftovers & caches** has two lists:
+
+- *Left behind by apps you've removed:* files named after an app Daybench can't find.
+- *Caches of installed apps:* over 20 MB, for apps that aren't running.
+
+It's cautious by design:
+
+- Only files named with an app's ID (`com.maker.app`) are considered, so some leftovers with plain names won't be found.
+- Apple's files are never listed, nor is a background job whose program still exists.
+- Files from the same maker as an installed app start unticked, because apps often share them.
+- Everything goes to the Trash.
+
+### Timesheets
+
+Active time joins your AI requests and your git commits into stretches of work. Anything less than 20 minutes apart is one stretch, and each stretch gets 5 minutes added for getting started. It doesn't count meetings, reading or coding without AI between commits, so check it before you invoice.
+
+Commits are the ones made with your own git email. AI activity goes back 30 days, and Daybench says when a range starts earlier than that. The CSV has one row per project per day.
+
+### Health Check
+
+A score out of 100 from storage, memory, busy processes, startup items, time since restart and battery, with a fix where there is one. It also runs once a week and sends you the result.
+
+## Command bar
+
+<kbd>⌥</kbd> <kbd>Space</kbd> from any app, or <kbd>⌘</kbd> <kbd>K</kbd> in Daybench. Your app stays in front while you use it.
+
+| Type | To |
+|---|---|
+| `keep awake 2h`, `awake 45m` | Keep the Mac awake for that long |
+| `focus 40` | Start a 40-minute focus session |
+| `kill port 3000` | Stop what's listening on that port |
+| `grab text`, `pick a color` | Start that tool |
+| `eject all` | Eject every external disk |
+| `left half`, `center`, `next display` | Move the window you're using |
+| `18% of 240`, `(12+7)*3` | Work it out. <kbd>↩</kbd> copies the answer |
+| the name of a speaker or microphone | Switch to it |
+| `flush dns`, `restart finder` | Run that fix |
+| any page or tool name | Open it |
+
+Before you type anything, it shows what you used last.
+
+**Change the keys** in Settings → Shortcuts, along with those for clipboard history, Text Grab and Color Picker: click them, then press the ones you want. Daybench refuses keys macOS already uses, plain letters, and combinations like <kbd>⌘</kbd> <kbd>C</kbd> that other apps need. It can't see what other apps have claimed, so if another launcher opens too, pick different keys. You can also turn the shortcut off; <kbd>⌘</kbd> <kbd>K</kbd> still works inside Daybench.
+
+In many keyboard layouts <kbd>⌥</kbd> <kbd>Space</kbd> types a non-breaking space. While that's the shortcut, it opens the command bar instead.
+
+## Paste from history
+
+<kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> opens what you copied over the app you're in. Type to search, then press <kbd>↩</kbd> to paste, <kbd>⌥</kbd> <kbd>↩</kbd> to only copy, or <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> to paste that one right away. Pasting needs Accessibility. Without it, your pick is copied and you press <kbd>⌘</kbd> <kbd>V</kbd>.
+
+## Menu bar
+
+Closing the window leaves Daybench in the menu bar without a Dock icon. The panel has today's time, focus sessions, water, stretching, Keep Awake, your AI agents, the burn meter and the tools you pinned. Pinned tools that can do their job on the spot, like Text Grab, do it right there. **Quit** stops everything, including tracking and limits.
+
+## Appearance
+
+Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid. Backgrounds slow down when another app is in front, stop when the window is hidden, and hold still when Reduce Motion is on.

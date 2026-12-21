@@ -1,0 +1,11 @@
+build/
+.DS_Store
+*.xcuserstate
+
+# Old captures with real usage in them. Public images live in docs/images and use sample data.
+Screenshots/
+
+# Never publish signing material
+*.keychain-db
+*.p12
+*.pem
