@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/images/hero.webp" width="920" alt="Daybench showing a 24-hour dial of the day's screen time, top apps, a focus score and a category breakdown">
-</p>
-
-<p align="center">
   <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><img alt="Download for Mac" height="44" src="https://img.shields.io/badge/Download_for_Mac-E11D48?style=for-the-badge&logo=apple&logoColor=white"></a>
   <br>
   <sub>Free · macOS 26 or later · Apple silicon · <a href="#install">opening it the first time</a></sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.webp" width="920" alt="Daybench showing a 24-hour dial of the day's screen time, top apps, a focus score and a category breakdown">
 </p>
 
 <p align="center">
@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><b>Download</b></a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#install">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
