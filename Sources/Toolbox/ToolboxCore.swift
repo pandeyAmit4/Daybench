@@ -168,7 +168,16 @@ final class ToolboxStore {
 
     var open: ToolID?
     var query = ""
-    private(set) var recents: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.recents") ?? []).compactMap(ToolID.init)
+    // Sample data has pins and recent tools of its own, so trying it out never touches yours.
+    private var demo: Bool { UsageStore.shared.demo }
+    private var demoRecents: [ToolID] = [.clipboard, .timesheets, .battery]
+    private var demoPins: [ToolID] = [.textGrab, .storage]
+    private var savedRecents: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.recents") ?? []).compactMap(ToolID.init)
+
+    private(set) var recents: [ToolID] {
+        get { demo ? demoRecents : savedRecents }
+        set { if demo { demoRecents = newValue } else { savedRecents = newValue } }
+    }
 
     func show(_ tool: ToolID) {
         UsageStore.shared.mode = .toolbox
@@ -177,11 +186,15 @@ final class ToolboxStore {
         guard !recents.contains(tool) else { return }
         recents.insert(tool, at: 0)
         recents = Array(recents.prefix(4))
-        UserDefaults.standard.set(recents.map(\.rawValue), forKey: "toolbox.recents")
+        if !demo { UserDefaults.standard.set(recents.map(\.rawValue), forKey: "toolbox.recents") }
     }
 
     /// Tools the person pinned to the sidebar, in their chosen order.
-    private(set) var pinned: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.pinned") ?? []).compactMap(ToolID.init)
+    private(set) var pinned: [ToolID] {
+        get { demo ? demoPins : savedPins }
+        set { if demo { demoPins = newValue } else { savedPins = newValue } }
+    }
+    private var savedPins: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.pinned") ?? []).compactMap(ToolID.init)
 
     func isPinned(_ t: ToolID) -> Bool { pinned.contains(t) }
 
@@ -229,7 +242,7 @@ final class ToolboxStore {
         savePins()
     }
 
-    private func savePins() { UserDefaults.standard.set(pinned.map(\.rawValue), forKey: "toolbox.pinned") }
+    private func savePins() { if demo { return }; UserDefaults.standard.set(pinned.map(\.rawValue), forKey: "toolbox.pinned") }
 
     /// Unpinned tools shown under "Recent": anything running, then the last ones opened.
     var shortcuts: [ToolID] {
@@ -249,7 +262,10 @@ final class ToolboxStore {
 
     /// One short line of live state for a tile, when there's something worth saying.
     func status(_ tool: ToolID) -> String? {
+        let demo = UsageStore.shared.demo
         switch tool {
+        case .battery where demo: return "82% · health 96%"   // sample data shows nothing about the real Mac
+        case .storage where demo: return "\(Fmt.bytes(512_000_000_000)) free"
         case .keepAwake:
             return KeepAwake.shared.isOn ? (KeepAwake.shared.remaining.map { "On · \(Fmt.clock($0)) left" } ?? "On until you turn it off") : nil
         case .battery:

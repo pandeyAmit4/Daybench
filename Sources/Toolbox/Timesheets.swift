@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - Model
 
 /// Builds a timesheet from what already happens on this Mac: the times your AI tools worked in each project folder,
-/// and the commits you made there. Activity less than 20 minutes apart counts as one stretch of work.
+/// the commits you made there and, if you want, your meetings. Activity less than 20 minutes apart counts as one stretch of work.
 struct TimesheetRow: Identifiable, Hashable {
     var project: String
     var path: String?
@@ -17,7 +17,8 @@ struct TimesheetRow: Identifiable, Hashable {
     var id: String { project }
 
     struct Commit: Hashable { var date: Date; var subject: String }
-    struct Day: Hashable { var seconds: TimeInterval = 0; var tokens = 0; var commits: [Commit] = [] }
+    struct Day: Hashable { var seconds: TimeInterval = 0; var tokens = 0; var commits: [Commit] = []; var meetings: [Meeting] = [] }
+    var meetingCount: Int { perDay.values.reduce(0) { $0 + $1.meetings.count } }
 }
 
 enum TimesheetRange: String, CaseIterable, Identifiable {
@@ -51,6 +52,14 @@ final class TimesheetModel {
     private(set) var rows: [TimesheetRow] = []
     private(set) var loading = false
     private(set) var gitAvailable = true
+
+    /// Meetings with the same title, that have no project or were left out.
+    struct MeetingGroup: Identifiable, Hashable { var title: String; var count: Int; var seconds: TimeInterval; var id: String { MeetingRules.key(title) } }
+    private(set) var loose: [MeetingGroup] = []
+    private(set) var ignored: [MeetingGroup] = []
+    /// Projects to choose from: everything your AI tools worked on lately.
+    private(set) var choices: [String] = []
+    private var latest = 0
     var hiddenProjects: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "timesheet.hidden") ?? []) {
         didSet { UserDefaults.standard.set(Array(hiddenProjects), forKey: "timesheet.hidden") }
     }
@@ -68,11 +77,22 @@ final class TimesheetModel {
 
     func load() async {
         loading = true
-        let asked = range
-        let iv = asked.interval
+        latest += 1
+        let mine = latest
+        let iv = range.interval
         let records = TokenStore.shared.records.filter { $0.t >= iv.start.timeIntervalSince1970 && $0.t < iv.end.timeIntervalSince1970 && $0.project != nil }
-        let names = Set(records.compactMap(\.project))
         let demo = UsageStore.shared.demo
+        let known = Set(TokenStore.shared.records.compactMap(\.project))
+        var meetings: [String: [Meeting]] = [:], none: [Meeting] = [], out: [Meeting] = []
+        for m in await MeetingStore.shared.meetings(in: iv) {
+            switch MeetingStore.shared.project(for: m.title, among: known) {
+            case nil: none.append(m)
+            case MeetingStore.ignored?: out.append(m)
+            case let p?: meetings[p, default: []].append(m)
+            }
+        }
+        let byProject = meetings
+        let names = Set(records.compactMap(\.project)).union(byProject.keys)
         let result = await Task.detached(priority: .userInitiated) { () -> ([TimesheetRow], Bool) in
             let paths = demo ? [:] : ProjectPaths.resolve(names)
             let git = demo || GitLog.available
@@ -93,33 +113,45 @@ final class TimesheetModel {
             for name in names {
                 let times = records.filter { $0.project == name }.map(\.t)
                 let commits = commitsBy[name] ?? []
-                rows.append(Self.build(name: name, path: paths[name], times: times, tokens: records.filter { $0.project == name }, commits: commits))
+                rows.append(Self.build(name: name, path: paths[name], times: times, tokens: records.filter { $0.project == name }, commits: commits, meetings: byProject[name] ?? []))
             }
             rows.sort { $0.seconds > $1.seconds }
             return (rows, git)
         }.value
-        // A newer request (the range changed meanwhile) owns the screen; drop this one.
-        guard asked == range else { return }
+        // A newer request (the range or a meeting's project changed meanwhile) owns the screen; drop this one.
+        guard mine == latest else { return }
+        loose = Self.groups(none)
+        ignored = Self.groups(out)
+        choices = known.union(byProject.keys).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         rows = result.0
         gitAvailable = result.1
         loading = false
     }
 
-    nonisolated private static func build(name: String, path: String?, times: [Double], tokens: [TokenRecord], commits: [TimesheetRow.Commit]) -> TimesheetRow {
+    private static func groups(_ m: [Meeting]) -> [MeetingGroup] {
+        Dictionary(grouping: m) { MeetingRules.key($0.title) }.values
+            .map { MeetingGroup(title: $0[0].title, count: $0.count, seconds: $0.reduce(0) { $0 + $1.seconds }) }
+            .sorted { ($1.seconds, $0.title) < ($0.seconds, $1.title) }
+    }
+
+    nonisolated static func build(name: String, path: String?, times: [Double], tokens: [TokenRecord], commits: [TimesheetRow.Commit], meetings: [Meeting] = []) -> TimesheetRow {
         let cal = Calendar.current
         let points = (times + commits.map { $0.date.timeIntervalSince1970 }).sorted()
         var perDay: [Date: TimesheetRow.Day] = [:]
         // Merge activity into stretches of work; each stretch gets a little time before its first event.
+        var spans = meetings.map { Stretches.Span(start: $0.start.timeIntervalSince1970, end: $0.end.timeIntervalSince1970, anchor: $0.start.timeIntervalSince1970) }
         var i = 0
         while i < points.count {
             var end = points[i]
             let start = points[i]
             var j = i + 1
             while j < points.count, points[j] - end <= gap { end = points[j]; j += 1 }
-            let day = cal.startOfDay(for: Date(timeIntervalSince1970: start))
-            perDay[day, default: .init()].seconds += end - start + pad
+            spans.append(.init(start: start - pad, end: end, anchor: start))
             i = j
         }
+        // Coding during a meeting for the same project counts once.
+        for s in Stretches.merged(spans) { perDay[cal.startOfDay(for: Date(timeIntervalSince1970: s.anchor)), default: .init()].seconds += s.end - s.start }
+        for m in meetings.sorted(by: { $0.start < $1.start }) { perDay[cal.startOfDay(for: m.start), default: .init()].meetings.append(m) }
         for r in tokens { perDay[cal.startOfDay(for: Date(timeIntervalSince1970: r.t)), default: .init()].tokens += r.total }
         for c in commits { perDay[cal.startOfDay(for: c.date), default: .init()].commits.append(c) }
         return TimesheetRow(project: name, path: path,
@@ -130,18 +162,25 @@ final class TimesheetModel {
                             perDay: perDay)
     }
 
+    /// Quoted, and never a formula: a meeting title can come from someone else, and spreadsheets run cells that start with = + - or @.
+    nonisolated static func cell(_ s: String) -> String {
+        let safe = s.first.map { "=+-@\t\r".contains($0) } == true ? "'" + s : s
+        return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
     /// One line per project per day: ready for a spreadsheet or an invoice.
     func csv() -> String {
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
-        func esc(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var lines = ["Date,Project,Hours,AI tokens,Commits,Commit messages"]
+        let esc = Self.cell
+        var lines = ["Date,Project,Hours,AI tokens,Commits,Commit messages,Meetings,Meeting titles"]
         for row in visible.sorted(by: { $0.project < $1.project }) {
             for (day, d) in row.perDay.sorted(by: { $0.key < $1.key }) where d.seconds > 0 || !d.commits.isEmpty {
                 lines.append([df.string(from: day), esc(row.project), String(format: "%.2f", d.seconds / 3600),
-                              String(d.tokens), String(d.commits.count), esc(d.commits.map(\.subject).joined(separator: "; "))].joined(separator: ","))
+                              String(d.tokens), String(d.commits.count), esc(d.commits.map(\.subject).joined(separator: "; ")),
+                              String(d.meetings.count), esc(d.meetings.map(\.title).joined(separator: "; "))].joined(separator: ","))
             }
         }
-        lines.append(",Total,\(String(format: "%.2f", totalSeconds / 3600)),\(visible.reduce(0) { $0 + $1.tokens }),\(visible.reduce(0) { $0 + $1.commits.count }),")
+        lines.append(",Total,\(String(format: "%.2f", totalSeconds / 3600)),\(visible.reduce(0) { $0 + $1.tokens }),\(visible.reduce(0) { $0 + $1.commits.count }),,\(visible.reduce(0) { $0 + $1.meetingCount }),")
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -233,6 +272,7 @@ enum GitLog {
 
 struct TimesheetView: View {
     @State private var model = TimesheetModel()
+    @State private var meetings = MeetingStore.shared
     @State private var expanded: String?
     @State private var rate: Double = UserDefaults.standard.double(forKey: "timesheet.rate")
 
@@ -260,6 +300,7 @@ struct TimesheetView: View {
                 BigStat(value: "\(model.visible.count)", caption: "Projects")
                 BigStat(value: Fmt.tokens(model.visible.reduce(0) { $0 + $1.tokens }), caption: "AI tokens")
                 BigStat(value: "\(model.visible.reduce(0) { $0 + $1.commits.count })", caption: "Commits")
+                if meetings.active { BigStat(value: "\(model.visible.reduce(0) { $0 + $1.meetingCount })", caption: "Meetings") }
                 if rate > 0 {
                     BigStat(value: (model.totalSeconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), caption: "To invoice", tint: Category.connect.color)
                 }
@@ -278,15 +319,23 @@ struct TimesheetView: View {
                     .font(.system(size: 13)).foregroundStyle(Ink.o(0.55)).frame(maxWidth: .infinity).padding(40)
             }
 
+            MeetingsCard(model: model)
+
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.rows) { row in projectRow(row, t) }
-                Text("Active time joins your AI tools' requests and your commits into stretches of work (anything under 20 minutes apart counts as one stretch). It covers coding with AI and committing, not meetings or reading.\(model.gitAvailable ? "" : " Install the Xcode command line tools to include git commits.")")
+                Text("Active time joins your AI tools' requests and your commits into stretches of work (anything under 20 minutes apart counts as one stretch). \(meetings.active ? "Meetings count from start to end, and once when you also worked on the same project." : "It covers coding with AI and committing, not meetings.") Reading and thinking aren't counted.\(model.gitAvailable ? "" : " Install the Xcode command line tools to include git commits.")")
                     .font(.system(size: 11)).foregroundStyle(Ink.o(0.45)).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4).padding(.top, 4)
+                if meetings.active, !UsageStore.shared.demo {
+                    Button("Stop counting meetings") { meetings.on = false }
+                        .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(t.accent)
+                        .padding(.horizontal, 4)
+                }
             }
             .glassCard(padding: 14)
         }
         .task { await model.load() }
+        .onChange(of: meetings.on) { Task { await model.load() } }
         .onChange(of: TokenStore.shared.lastScan) { Task { await model.load() } }
     }
 
@@ -313,6 +362,7 @@ struct TimesheetView: View {
                 stat("\(row.days)", row.days == 1 ? "day" : "days")
                 stat(Fmt.tokens(row.tokens), "tokens")
                 stat("\(row.commits.count)", "commits")
+                if meetings.active { stat("\(row.meetingCount)", row.meetingCount == 1 ? "meeting" : "meetings") }
                 if rate > 0 { stat((row.seconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), "amount") }
                 Toggle("", isOn: Binding(get: { !hidden }, set: { on in
                     if on { model.hiddenProjects.remove(row.project) } else { model.hiddenProjects.insert(row.project) }
@@ -331,6 +381,14 @@ struct TimesheetView: View {
                             Text(Fmt.duration(d.seconds)).font(.system(size: 11.5)).monospacedDigit().frame(width: 64, alignment: .leading)
                             Text(d.commits.isEmpty ? "—" : d.commits.map(\.subject).joined(separator: " · "))
                                 .font(.system(size: 11)).foregroundStyle(Ink.o(0.55)).lineLimit(2)
+                        }
+                        ForEach(d.meetings, id: \.self) { m in
+                            HStack(spacing: 8) {
+                                Image(systemName: "person.2.fill").font(.system(size: 9)).foregroundStyle(ToolID.timesheets.tint)
+                                Text("\(m.title.isEmpty ? "Untitled meeting" : m.title) · \(Fmt.duration(m.seconds))").font(.system(size: 11)).foregroundStyle(Ink.o(0.7)).lineLimit(1)
+                                MeetingMenu(title: m.title, model: model, label: "Change")
+                            }
+                            .padding(.leading, 102)
                         }
                     }
                 }

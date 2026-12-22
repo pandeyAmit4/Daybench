@@ -21,7 +21,7 @@ Thanks for helping. Daybench aims to be the one app people reach for when their 
 - **Ask before stopping things.** Quitting apps or killing processes needs a clear button, and force-quitting needs a confirmation.
 - **Request permissions only when needed.** If a tool needs Accessibility, Screen Recording or Full Disk Access, explain why on its page and request it only when it's first used. Add it to `Permissions.swift` and [PRIVACY.md](PRIVACY.md) too.
 - **No private APIs, SMC writes or kernel extensions.**
-- **Keep data local.** Anything a tool stores goes in `~/Library/Application Support/Daybench`. Nothing is sent over the network unless the person starts it.
+- **Keep data local.** Anything a tool stores goes in `~/Library/Application Support/Daybench`. Nothing is sent over the network unless the person starts it. The daily version check in `Updates.swift` is the only exception.
 - **Don't interrupt calls.** Send reminders through `NudgeCenter.post`, which holds them during a call. Pass `answering: true` only for something the person just asked for.
 - **Stay light.** Don't add timers that run while the tool isn't on screen. Don't add decorative animation: moving things behind glass costs battery.
 

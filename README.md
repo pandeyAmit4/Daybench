@@ -25,7 +25,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Daybench is a free, native Mac app that shows where your day went and fixes the small things macOS makes harder than they should be. It replaces a drawer of single-purpose menu bar utilities with one calm window. Everything stays on your Mac: no account, no telemetry, no uploads.
+Daybench is a free, native Mac app that shows where your day went and fixes the small things macOS makes harder than they should be. It replaces a drawer of single-purpose menu bar utilities with one calm window. Everything stays on your Mac: no account, no telemetry, no uploads. The one thing it asks the internet by itself is whether there's a new version, and you can switch that off.
 
 *Every screenshot here uses the built-in sample data.*
 
@@ -49,9 +49,9 @@ Tokens and estimated cost from Claude Code, Codex, Antigravity and Copilot CLI, 
 
 ### Turn work into a timesheet
 
-Active time, tokens and git commits per project, with an hourly rate and a CSV export for invoicing.
+Active time, tokens, git commits and meetings per project, with an hourly rate and a CSV export for invoicing. Meetings come from your Mac's calendar, if you want them.
 
-<img src="docs/images/timesheets.webp" alt="Timesheets: hours, tokens and commits for five projects, with an Export CSV button">
+<img src="docs/images/timesheets.webp" alt="Timesheets: hours, tokens, commits and meetings for five projects, with an Export CSV button">
 
 ### Run anything from the keyboard
 
@@ -77,11 +77,11 @@ Active time, tokens and git commits per project, with an hourly rate and a CSV e
 <table>
   <tr>
     <td>
-      Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> in any app, pick something you copied earlier, and it's pasted where you were typing.
+      Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> in any app, pick some text or a picture you copied earlier, and it's pasted where you were typing.
       <br><br>
       History is off until you turn it on. It stays on your Mac, and skips anything a password manager marks as private.
     </td>
-    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar listing recently copied links, text and a color, each with a quick-paste number"></td>
+    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar listing recently copied links, a picture, text and a color, each with a quick-paste number"></td>
   </tr>
 </table>
 
@@ -94,7 +94,7 @@ Twenty-one tools, one tile each. Pin the ones you use to the sidebar and the men
 | Tool | What it does |
 |---|---|
 | **Keep Awake** | Stops your Mac sleeping for 15 minutes, until midnight, or until you turn it off |
-| **Clipboard** | Searchable history with pins, pasted into any app |
+| **Clipboard** | Searchable history of text and pictures with pins, pasted into any app |
 | **Text Grab** | Copies text out of the screen or an image, on device |
 | **Color Picker** | Picks any pixel as HEX, RGB, HSL, SwiftUI or Tailwind |
 | **Windows** | Moves windows to halves, thirds and corners, or to the next display |
@@ -113,7 +113,7 @@ Twenty-one tools, one tile each. Pin the ones you use to the sidebar and the men
 | **System Pulse** | CPU, memory and network now, and what's using them |
 | **Network** | Speed and responsiveness test, Wi-Fi signal, local addresses |
 | **Ports** | What's listening on each port, from which folder, with a stop button |
-| **Timesheets** | Hours, tokens and commits per project, as a CSV |
+| **Timesheets** | Hours, tokens, commits and meetings per project, as a CSV |
 
 ### Look after yourself
 
@@ -146,7 +146,7 @@ You need **macOS 26 or later on Apple silicon**.
 
 Step 3 is needed because Daybench isn't notarized by Apple yet, which takes a paid developer account. GitHub builds the download from the code in this repository, and you can check that with `gh attestation verify Daybench.dmg --repo pandeyAmit4/Daybench`.
 
-When you install a newer download, macOS treats it as a new app and forgets the permissions you gave the old one. If one doesn't work after an update, remove Daybench from that list in Privacy & Security and add it again.
+Daybench tells you when there's a new version, with a link to the download. When you install it, macOS treats it as a new app and forgets the permissions you gave the old one. If one doesn't work after an update, remove Daybench from that list in Privacy & Security and add it again.
 
 ### Or build it yourself
 
@@ -177,6 +177,7 @@ On first launch, Daybench lists what it can use and what each permission unlocks
 | Notifications | macOS banners | In-app reminder cards |
 | Screen Recording | Selecting an area of the screen in Text Grab | Reading text from an image or the clipboard |
 | Accessibility | Pasting from history, moving windows, and the ⌘Q and scroll wheel switches | Picking from history copies it, and you press ⌘V |
+| Calendar | Counting your meetings in Timesheets | Timesheets from coding and commits only |
 
 Daybench also **opens at login** from the first launch, so tracking and limits keep working. The same panel has a switch to turn that off, and so does Settings → Permissions. [PRIVACY.md](PRIVACY.md) lists every file it reads and writes.
 

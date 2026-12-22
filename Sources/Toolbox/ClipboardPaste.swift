@@ -16,7 +16,7 @@ final class ClipBar: FloatingBar {
 
     fileprivate func choose(_ item: ClipItem, pasting: Bool = true) {
         close()
-        ClipboardStore.shared.use(item)
+        guard ClipboardStore.shared.use(item) else { Toast.shared.show(ClipboardStore.noPicture); return }
         guard pasting else { Toast.shared.show("Copied"); return }
         guard AXIsProcessTrusted() else {
             Toast.shared.show("Copied. Press ⌘V to paste, or allow Accessibility and Daybench does it for you.")
@@ -48,7 +48,7 @@ final class ClipBarModel {
         let q = query.trimmingCharacters(in: .whitespaces)
         // Newest first while browsing: you usually want the thing from a minute ago. Pins stay findable by typing.
         let all = ClipboardStore.shared.items
-        return Array((q.isEmpty ? all : all.filter { $0.text.localizedCaseInsensitiveContains(q) }).prefix(60))
+        return Array((q.isEmpty ? all : all.filter { $0.matches(q) }).prefix(60))
     }
 }
 
@@ -81,7 +81,7 @@ private struct ClipBarView: View {
             if !clip.enabled {
                 VStack(spacing: 12) {
                     Text("Clipboard history is off").font(.system(size: 15, weight: .semibold))
-                    Text("Turn it on and the text you copy from now on shows up here. It stays on this Mac, and anything a password manager marks as private is never saved.")
+                    Text("Turn it on and what you copy from now on shows up here. It stays on this Mac, and anything a password manager marks as private is never saved.")
                         .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).multilineTextAlignment(.center).frame(maxWidth: 380)
                     Button("Turn On") { clip.enabled = true }.accentButton()
                 }
@@ -140,12 +140,13 @@ private struct ClipBarView: View {
     private func row(_ item: ClipItem, _ i: Int) -> some View {
         HStack(spacing: 12) {
             Group {
-                if item.isColor, let c = Color(hex: item.text) { RoundedRectangle(cornerRadius: 6).fill(c) }
+                if let img = item.image { ClipThumb(image: img) }
+                else if item.isColor, let c = Color(hex: item.text) { RoundedRectangle(cornerRadius: 6).fill(c) }
                 else if let app = item.app { AppIcon(id: app, size: 24) }
                 else { Image(systemName: item.isLink ? "link" : "text.alignleft").foregroundStyle(Ink.o(0.5)) }
             }
-            .frame(width: 24, height: 24)
-            Text(item.text.prefix(300).split(whereSeparator: \.isNewline).joined(separator: " ⏎ ").trimmingCharacters(in: .whitespaces))
+            .frame(width: item.image == nil ? 24 : 72, height: item.image == nil ? 24 : 46)
+            Text(item.label.prefix(300).split(whereSeparator: \.isNewline).joined(separator: " ⏎ ").trimmingCharacters(in: .whitespaces))
                 .font(.system(size: 13)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if item.pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.current.accent) }
             if i < 9 { Text("⌘\(i + 1)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Ink.o(0.45)) }

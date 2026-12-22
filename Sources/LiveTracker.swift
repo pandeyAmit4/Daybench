@@ -213,7 +213,8 @@ enum SampleData {
         let cal = Calendar.current
         var batch = UsageBatch()
         var day = cal.startOfDay(for: range.start)
-        let now = Date()
+        // Always a well-filled day, also when you look early in the morning.
+        let now = max(Date(), cal.startOfDay(for: Date()).addingTimeInterval(17 * 3600))
         let deep = ["com.apple.dt.Xcode", "com.microsoft.VSCode", "com.microsoft.VSCode", "com.apple.dt.Xcode", "com.google.antigravity"]
         let detour = ["com.google.Chrome", "com.anthropic.claudefordesktop", "com.apple.Safari", "com.apple.Terminal", "com.apple.finder"]
         let comms = ["com.microsoft.Outlook", "com.microsoft.teams2", "net.whatsapp.WhatsApp", "com.microsoft.teams2"]

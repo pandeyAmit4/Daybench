@@ -90,7 +90,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 | **Keyboard & Mouse** | ⌘Q has to be pressed twice, and the mouse wheel can scroll the other way from the trackpad. Both are off at first. The Magic Mouse counts as a trackpad. Needs Accessibility |
 | **World Clock** | Drag along a day to compare another time everywhere, then copy the times. Pin it to see the clocks in the menu bar |
 | **Battery** | Charge, health, cycles, temperature, charger, and which apps are stopping sleep |
-| **Clipboard** | Search and pins. Off by default. Skips items marked concealed or transient. See [Paste from history](#paste-from-history) |
+| **Clipboard** | Text and pictures, with search and pins. Off by default. Keeps up to 60 pictures, plus the ones you pin. Skips items marked concealed or transient. See [Paste from history](#paste-from-history) |
 | **Text Grab** | From a selected area, a copied screenshot or an image file. Uses Apple's Vision on your Mac |
 | **Color Picker** | HEX, RGB, HSL, SwiftUI and Tailwind |
 | **Storage** | Space by folder, large files, old downloads |
@@ -124,7 +124,9 @@ It's cautious by design:
 
 ### Timesheets
 
-Active time joins your AI requests and your git commits into stretches of work. Anything less than 20 minutes apart is one stretch, and each stretch gets 5 minutes added for getting started. It doesn't count meetings, reading or coding without AI between commits, so check it before you invoice.
+Active time joins your AI requests and your git commits into stretches of work. Anything less than 20 minutes apart is one stretch, and each stretch gets 5 minutes added for getting started. It doesn't count reading or coding without AI between commits, so check it before you invoice.
+
+**Meetings** come from the calendars on your Mac, once you click **Add Meetings…**. A meeting counts when it's over, has a time, and either has other people and you didn't decline it, or sits in your own calendar with a video call link. It joins the project whose name is in its title. The others wait under **Which project are these?** until you pick one or leave them out, and Daybench remembers that for the next meeting with the same title. Work and a meeting on the same project at the same time count once.
 
 Commits are the ones made with your own git email. AI activity goes back 30 days, and Daybench says when a range starts earlier than that. The CSV has one row per project per day.
 
@@ -158,6 +160,10 @@ In many keyboard layouts <kbd>⌥</kbd> <kbd>Space</kbd> types a non-breaking sp
 ## Paste from history
 
 <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> opens what you copied over the app you're in. Type to search, then press <kbd>↩</kbd> to paste, <kbd>⌥</kbd> <kbd>↩</kbd> to only copy, or <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> to paste that one right away. Pasting needs Accessibility. Without it, your pick is copied and you press <kbd>⌘</kbd> <kbd>V</kbd>.
+
+## New versions
+
+Daybench asks GitHub once a day for the newest version number. When there's a new one, you get one card, and a line at the bottom of the sidebar that opens the download page. It never installs anything by itself. The switch and **Check Now** are in Settings → About.
 
 ## Menu bar
 

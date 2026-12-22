@@ -4,9 +4,12 @@ Daybench has no server, no account, no analytics and no crash reporting. What it
 
 ## Network
 
-Daybench opens no connections of its own. Two things you start yourself use the network:
+Daybench opens one connection by itself: once a day it asks GitHub for the newest Daybench version number (`api.github.com/repos/pandeyAmit4/Daybench/releases/latest`). The request says "Daybench" and nothing about you, your Mac or your version. Like any website, GitHub sees your IP address. Daybench never downloads or installs an update by itself. Turn the check off in Settings → About.
+
+Everything else that uses the network, you start yourself:
 
 - The **Network** tool runs macOS's `networkQuality`, which talks to Apple's test servers.
+- **Download…** and **See what's new** open the GitHub page in your browser.
 - The **Ports** tool can open `http://localhost:<port>` in your browser.
 
 ## What it reads
@@ -24,7 +27,8 @@ Daybench opens no connections of its own. Two things you start yourself use the 
 | Key presses, only while "Press ⌘Q twice" is on | Daybench checks each one for ⌘Q and lets the rest through. Nothing is kept | Accessibility |
 | Scroll events, only while the wheel switch is on | Daybench turns the wheel's direction around | Accessibility |
 | The position of the window you're using, when you move it | macOS | Accessibility |
-| Clipboard, if you turn history on | The system clipboard | Nothing |
+| Clipboard, if you turn history on | The system clipboard: text and, unless you switch them off, pictures | Nothing |
+| Meetings, if you add them to Timesheets | Titles, times and whether you're taking part, from the calendars on your Mac. Daybench checks the link, place and notes of an event only for a video call address. It never adds or changes events | Calendar |
 | Whether another app is using the microphone or a camera, for "Quiet during calls" | macOS's on/off state. Daybench never listens or looks | Nothing |
 | Screen area, when you use Text Grab | The area you select | Screen Recording |
 
@@ -32,13 +36,14 @@ The AI logs also contain your conversations. Daybench reads those files to find 
 
 ## What it stores
 
-Everything is in `~/Library/Application Support/Daybench/`, plus preferences under `app.daybench.mac`. The preferences also hold what Tidy Folders moved last, so it can undo it.
+Everything is in `~/Library/Application Support/Daybench/`, plus preferences under `app.daybench.mac`. The preferences also hold what Tidy Folders moved last, so it can undo it, and which project you chose for a meeting. That is kept under a fingerprint of the title, not the title itself. Meetings are read again each time and never stored.
 
 | File | Contents |
 |---|---|
 | `Live/` | App usage recorded by Daybench, one file per day, plus `pending.json` for the app in use right now |
 | `token-cache.json` | Token counts from the last 30 days |
 | `clipboard.json` | Clipboard history, only if you turned it on. **Not encrypted** |
+| `clipboard-images/` | Pictures in that history, at most 60 plus the ones you pin. **Not encrypted**. Each is deleted when its item goes |
 | `diagnostics.json`, `statusitem.txt` | Which data sources worked, and where the menu bar icon is |
 | `Signing/` | The local signing certificate, if you built from source |
 
@@ -46,7 +51,7 @@ Clipboard history skips items that password managers mark as private. An app tha
 
 ## What can leave your Mac
 
-Only what you send. That's a CSV you export, a summary you copy, or a Wrapped card you share. Wrapped cards include app names, never project names. Timesheet CSVs include project names and commit messages.
+Only what you send. That's a CSV you export, a summary you copy, or a Wrapped card you share. Wrapped cards include app names, never project names. Timesheet CSVs include project names, commit messages and the titles of the meetings you counted.
 
 ## Removing it
 

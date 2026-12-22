@@ -544,6 +544,7 @@ private struct AboutSettings: View {
             Text("Free and open source under the MIT license. Everything stays on this Mac.")
                 .font(.callout).foregroundStyle(Ink.o(0.55)).multilineTextAlignment(.center)
                 .padding(.horizontal, 60)
+            UpdateSettings().padding(.top, 14)
         }
         .frame(maxWidth: .infinity)
     }

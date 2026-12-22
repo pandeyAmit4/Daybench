@@ -15,4 +15,5 @@ Only the latest version gets fixes.
 - **Deleting.** Files go to the Trash after you review them. Nothing is erased directly.
 - **Local signing certificate.** `Tools/make-signing-identity.sh` makes a self-signed certificate whose keychain password is in the script. Anything running as you could use it to sign another app as Daybench and inherit the permissions you gave it. It's meant for building on your own Mac. Never publish it, and never ship a release signed with it.
 - **Downloads** are built by GitHub Actions from a tagged commit, with a signed record of where they came from. They have no Developer ID signature yet, so macOS can't tell you who made them. Check one with `gh attestation verify Daybench.dmg --repo pandeyAmit4/Daybench`, and only download from this repository.
-- **Clipboard history** is stored unencrypted in your Library folder.
+- **Clipboard history**, pictures included, is stored unencrypted in your Library folder. Only your user account can read it.
+- **New versions.** Daybench only accepts a plain version number from GitHub and opens a fixed address for the download. It never downloads or runs anything by itself.

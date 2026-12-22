@@ -71,6 +71,7 @@ struct DaybenchApp: App {
         ClipboardStore.shared.start()
         TokenStore.shared.start()
         AgentWatch.shared.start()
+        UpdateStore.shared.start()
         AudioModel.shared.start()
         InputTweaks.shared.sync()
         Permissions.shared.firstLaunch()

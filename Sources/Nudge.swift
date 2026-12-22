@@ -271,6 +271,7 @@ final class NudgeCenter {
         case "open.ai":
             NudgeCenter.openMain?()
             UsageStore.shared.mode = .stack
+        case "open.update": UpdateStore.shared.openPage()
         case "open.health":
             NudgeCenter.openMain?()
             ToolboxStore.shared.show(.health)

@@ -11,7 +11,14 @@ struct ClipItem: Codable, Identifiable, Hashable {
     var date: Date
     var app: String?
     var pinned = false
+    /// Set for a picture; its text is then empty.
+    var image: ClipImage?
 
+    /// What to show and search for.
+    var label: String { image.map { "Image · \($0.width) × \($0.height)" } ?? text }
+    func matches(_ q: String) -> Bool {
+        image == nil ? text.localizedCaseInsensitiveContains(q) : "\(label) picture photo screenshot".localizedCaseInsensitiveContains(q)
+    }
     var isLink: Bool { text.hasPrefix("http://") || text.hasPrefix("https://") }
     var isColor: Bool { text.range(of: #"^#?[0-9A-Fa-f]{6}$"#, options: .regularExpression) != nil }
 }
@@ -30,7 +37,21 @@ final class ClipboardStore {
     var keepDays = UserDefaults.standard.object(forKey: "clip.keepDays") as? Int ?? 7 {
         didSet { UserDefaults.standard.set(keepDays, forKey: "clip.keepDays"); prune(); save() }
     }
+    /// Pictures too. On when you switch history on; for people who chose it when it was text only, off until they say so.
+    var images = ClipboardStore.imagesDefault() {
+        didSet { UserDefaults.standard.set(images, forKey: "clip.images") }
+    }
+    private static func imagesDefault() -> Bool {
+        let d = UserDefaults.standard
+        if let chosen = d.object(forKey: "clip.images") as? Bool { return chosen }
+        let on = !d.bool(forKey: "clip.enabled")
+        d.set(on, forKey: "clip.images")
+        return on
+    }
+
     private var saved: [ClipItem] = []
+    /// Picture files the history uses, to know which to delete when items go.
+    private var files: Set<String> = []
     /// With sample data on, made-up items stand in for yours, so a screenshot can't give anything away.
     var items: [ClipItem] { UsageStore.shared.demo ? Self.samples : saved }
     var query = ""
@@ -74,10 +95,18 @@ final class ClipboardStore {
         if skipChange == pb.changeCount { skipChange = nil; return }
         let types = Set((pb.types ?? []).map(\.rawValue))
         guard types.isDisjoint(with: privateTypes) else { return }
-        guard let raw = pb.string(forType: .string) else { return }
+        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let raw = pb.string(forType: .string)
+        if images, let type = ClipImages.wanted(types: types, text: raw), let data = pb.data(forType: type) {
+            Task {
+                guard let (img, png) = await Task.detached(priority: .utility, operation: { ClipImages.encode(data, isPNG: type == .png) }).value else { return }
+                add(img, png, from: app)
+            }
+            return
+        }
+        guard let raw else { return }
         let text = raw.count > 50_000 ? String(raw.prefix(50_000)) : raw
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let wasPinned = saved.first { $0.text == text }?.pinned ?? false
         saved.removeAll { $0.text == text }
         saved.insert(ClipItem(text: text, date: Date(), app: app, pinned: wasPinned), at: 0)
@@ -85,17 +114,35 @@ final class ClipboardStore {
         save()
     }
 
-    func copy(_ item: ClipItem) {
-        use(item)
-        Toast.shared.show("Copied. Press ⌘V to paste.")
+    private func add(_ img: ClipImage, _ png: Data, from app: String?) {
+        // Switched off while the picture was being prepared.
+        guard enabled, images, ClipImages.write(png, img) else { return }
+        let wasPinned = saved.first { $0.image?.file == img.file }?.pinned ?? false
+        saved.removeAll { $0.image?.file == img.file }
+        saved.insert(ClipItem(text: "", date: Date(), app: app, pinned: wasPinned, image: img), at: 0)
+        prune()
+        save()
     }
 
+    func copy(_ item: ClipItem) {
+        Toast.shared.show(use(item) ? "Copied. Press ⌘V to paste." : Self.noPicture)
+    }
+
+    static var noPicture: String { UsageStore.shared.demo ? "That picture is only a sample" : "That picture's file is gone" }
+
     /// Puts an item back on the clipboard and at the top of the list.
-    func use(_ item: ClipItem) {
-        Pasteboard.copy(item.text, toast: nil)
+    @discardableResult func use(_ item: ClipItem) -> Bool {
+        if let img = item.image {
+            guard let png = try? Data(contentsOf: ClipImages.url(img)) else { return false }
+            ignoreNextChange()
+            ClipImageProvider.put(png, on: .general)
+        } else {
+            Pasteboard.copy(item.text, toast: nil)
+        }
         if let i = saved.firstIndex(of: item) {
             var it = saved.remove(at: i); it.date = Date(); saved.insert(it, at: 0); save()
         }
+        return true
     }
 
     func togglePin(_ item: ClipItem) {
@@ -109,6 +156,8 @@ final class ClipboardStore {
     private func prune() {
         let cutoff = Date().addingTimeInterval(-Double(keepDays) * 86_400)
         saved.removeAll { !$0.pinned && $0.date < cutoff }
+        let excess = ClipImages.excess(saved)
+        if !excess.isEmpty { saved.removeAll { excess.contains($0.id) } }
         if saved.count > limit {
             let pinned = saved.filter(\.pinned)
             saved = Array(saved.filter { !$0.pinned }.prefix(max(0, limit - pinned.count))) + pinned
@@ -119,12 +168,20 @@ final class ClipboardStore {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL), let list = try? JSONDecoder().decode([ClipItem].self, from: data) else { return }
         saved = list
+        files = Set(list.compactMap { $0.image?.file })
+        // Anything a crash left behind.
+        let found = Set((try? FileManager.default.contentsOfDirectory(atPath: ClipImages.folder.path)) ?? [])
+        ClipImages.remove(found.subtracting(files))
         prune()
+        if files != Set(saved.compactMap { $0.image?.file }) { save() }
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(saved) else { return }
-        try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        guard let data = try? JSONEncoder().encode(saved),
+              (try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])) != nil else { return }
+        let now = Set(saved.compactMap { $0.image?.file })
+        ClipImages.remove(files.subtracting(now))
+        files = now
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
@@ -138,10 +195,11 @@ final class ClipboardStore {
         ("Order 1042 has shipped", "com.apple.mail", 130, false),
         ("https://developer.apple.com/design/human-interface-guidelines", "com.apple.Safari", 190, true),
     ].map { ClipItem(text: $0.0, date: Date().addingTimeInterval(-60 * $0.2), app: $0.1, pinned: $0.3) }
+        .inserting(ClipItem(text: "", date: Date().addingTimeInterval(-240), app: "com.apple.screenshot.launcher", image: ClipImage(file: "sample", width: 1440, height: 900, bytes: 412_000)), at: 1)
 
     var filtered: [ClipItem] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let list = q.isEmpty ? items : items.filter { $0.text.lowercased().contains(q) }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let list = q.isEmpty ? items : items.filter { $0.matches(q) }
         return list.filter(\.pinned) + list.filter { !$0.pinned }
     }
 }
@@ -153,7 +211,10 @@ struct ClipboardView: View {
     var body: some View {
         VStack(spacing: 18) {
             HStack(spacing: 16) {
-                SwitchRow(title: "Remember what I copy", detail: "Text only, stored on this Mac. Items from password managers are never saved.", isOn: $clip.enabled)
+                SwitchRow(title: "Remember what I copy", detail: "Stored on this Mac. Items from password managers are never saved.", isOn: $clip.enabled)
+                Divider().frame(height: 30).padding(.horizontal, 6)
+                Toggle("Images too", isOn: $clip.images).toggleStyle(.checkbox).font(.system(size: 12)).fixedSize().disabled(!clip.enabled)
+                    .help("Keeps up to \(ClipImages.keep) pictures and screenshots you copy, plus any you pin")
                 Divider().frame(height: 30).padding(.horizontal, 6)
                 Text("Keep for").font(.system(size: 12)).foregroundStyle(Ink.o(0.55)).fixedSize()
                 Picker("Keep for", selection: $clip.keepDays) {
@@ -201,7 +262,7 @@ struct ClipboardView: View {
                 .glassCard(padding: 18)
             } else {
                 ToolCard("How it works", symbol: "info.circle") {
-                    Text("When it's on, Daybench keeps the text you copy so you can find it later. Click an item to copy it again, pin the ones you reuse, and press \(HotKey.shared.shortcuts[.clipboard]?.text ?? "the shortcut you set") in any app to pick one and paste it. It ignores anything a password manager marks as private, and the history never leaves this Mac.")
+                    Text("When it's on, Daybench keeps the text and pictures you copy so you can find them later. Click an item to copy it again, pin the ones you reuse, and press \(HotKey.shared.shortcuts[.clipboard]?.text ?? "the shortcut you set") in any app to pick one and paste it. It ignores anything a password manager marks as private, and the history never leaves this Mac.")
                         .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -218,7 +279,9 @@ struct ClipRow: View {
         let t = Theme.current
         HStack(alignment: .top, spacing: 12) {
             Group {
-                if item.isColor, let c = Color(hex: item.text) {
+                if let img = item.image {
+                    ClipThumb(image: img).frame(width: 84, height: 54)
+                } else if item.isColor, let c = Color(hex: item.text) {
                     RoundedRectangle(cornerRadius: 6).fill(c).frame(width: 26, height: 26)
                 } else if let app = item.app, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 26, height: 26)
@@ -227,11 +290,11 @@ struct ClipRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(item.label.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.system(size: 12.5, design: item.text.contains("\n") || item.text.contains("{") ? .monospaced : .default))
                     .foregroundStyle(item.isLink ? t.accent : Ink.c)
                     .lineLimit(3)
-                Text("\(item.date.formatted(.relative(presentation: .named))) · \(item.text.count) characters")
+                Text("\(item.date.formatted(.relative(presentation: .named))) · \(item.image.map { Fmt.bytes(Int64($0.bytes)) } ?? "\(item.text.count) characters")")
                     .font(.system(size: 10.5)).foregroundStyle(Ink.o(0.4))
             }
             Spacer(minLength: 8)
@@ -256,6 +319,10 @@ struct ClipRow: View {
         .onTapGesture { clip.copy(item) }
         .onHover { hover = $0 }
     }
+}
+
+private extension Array {
+    func inserting(_ e: Element, at i: Int) -> Self { var a = self; a.insert(e, at: i); return a }
 }
 
 extension Color {

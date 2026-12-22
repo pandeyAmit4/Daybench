@@ -8,7 +8,7 @@ Daybench should become one calm place for the small, everyday Mac annoyances tha
 - **Permissions are optional and explained.** A setup panel lists each one with what it unlocks. macOS prompts appear only when you ask for them there or use the feature that needs them.
 - **Never delete directly.** Anything that removes files goes through one shared "review, then move to Trash" sheet, so every action can be undone from the Trash.
 - **No private APIs.** Screen Time history comes from macOS log files whose format is undocumented, read-only. No kernel extensions, no SMC writes, no private frameworks. When macOS already has a feature, Daybench links to it instead of rebuilding it (for example the Battery Charge Limit added in macOS 26.4).
-- **Local only.** Nothing leaves the Mac. Clipboard history, usage data and settings stay in `~/Library/Application Support/Daybench`.
+- **Local only.** Nothing about you leaves the Mac. The daily check for a new version sends no data and can be switched off. Clipboard history, usage data and settings stay in `~/Library/Application Support/Daybench`.
 
 ## What people struggle with
 
@@ -53,8 +53,7 @@ This list was put together in December 2026 from r/mac, r/MacOS and r/macapps th
 ## Next up
 
 1. A notarized download, so it opens without a warning and keeps its permissions between updates. `release.sh` is ready; it needs a paid Apple Developer account.
-2. Images in clipboard history.
-3. Tidy rules of your own, and tidying on a schedule.
-4. Calendar events beside World Clock.
-5. Shortcuts app actions, so other automations can use the tools.
-6. Translations.
+2. Tidy rules of your own, and tidying on a schedule.
+3. Calendar events beside World Clock.
+4. Shortcuts app actions, so other automations can use the tools.
+5. Translations.

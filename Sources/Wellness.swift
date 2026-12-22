@@ -250,13 +250,19 @@ final class WellnessStore {
 
     // MARK: Water
 
-    var glassesToday: Int { settings.waterLog[dayKey]?.count ?? 0 }
+    /// Sample data has its own glasses, so trying it out or taking a picture leaves yours alone.
+    private var demoGlasses = 5
+    private var demo: Bool { UsageStore.shared.demo }
+    var glassesToday: Int { demo ? demoGlasses : settings.waterLog[dayKey]?.count ?? 0 }
     var waterProgress: Double { Double(glassesToday) / Double(max(settings.waterGoal, 1)) }
 
-    func glasses(on day: Date) -> Int { settings.waterLog[LiveTracker.dayFormatter.string(from: day)]?.count ?? 0 }
+    func glasses(on day: Date) -> Int {
+        guard !demo else { return Calendar.current.isDateInToday(day) ? demoGlasses : 5 + Calendar.current.component(.day, from: day) * 7 % 4 }
+        return settings.waterLog[LiveTracker.dayFormatter.string(from: day)]?.count ?? 0
+    }
 
     func logGlass() {
-        settings.waterLog[dayKey, default: []].append(Date())
+        if demo { demoGlasses += 1 } else { settings.waterLog[dayKey, default: []].append(Date()) }
         sinceWater = 0
         if glassesToday == settings.waterGoal {
             NudgeCenter.shared.post(Nudge(kind: .water, title: "Hydration goal reached",
@@ -266,6 +272,7 @@ final class WellnessStore {
     }
 
     func undoGlass() {
+        if demo { demoGlasses = max(0, demoGlasses - 1); return }
         guard var log = settings.waterLog[dayKey], !log.isEmpty else { return }
         log.removeLast()
         settings.waterLog[dayKey] = log
@@ -285,15 +292,15 @@ final class WellnessStore {
 
     // MARK: Movement
 
-    var movesToday: [String] { settings.moveLog[dayKey] ?? [] }
-    var eyeRestsToday: Int { settings.eyeLog[dayKey] ?? 0 }
+    var movesToday: [String] { demo ? ["Desk reset"] : settings.moveLog[dayKey] ?? [] }
+    var eyeRestsToday: Int { demo ? 3 : settings.eyeLog[dayKey] ?? 0 }
 
     /// Picks a routine that fits what you've been doing, with the reason in plain words.
     func suggestion() -> (Routine, String) {
         let mins = Int(sinceStretch / 60)
         let store = UsageStore.shared
         // The app you're working in: the frontmost one, or today's top app when Daybench itself is in front.
-        let front = store.live.current?.bundle
+        let front = demo ? nil : store.live.current?.bundle
         let current = (front.map { AppCatalog.ignored($0) } == false ? front : nil) ?? store.today.apps.first?.bundleID
         let cat = current.map { AppCatalog.shared.category(for: $0) }
         let name = current.map { AppCatalog.shared.name(for: $0) }

@@ -8,7 +8,7 @@ final class Permissions {
     static let shared = Permissions()
 
     enum Item: String, CaseIterable, Identifiable {
-        case login, notifications, fullDisk, screen, accessibility, menuBar
+        case login, notifications, fullDisk, screen, accessibility, calendar, menuBar
         var id: String { rawValue }
 
         var title: String {
@@ -18,6 +18,7 @@ final class Permissions {
             case .fullDisk: "Full Disk Access"
             case .screen: "Screen Recording"
             case .accessibility: "Accessibility"
+            case .calendar: "Calendar"
             case .menuBar: "Menu bar icon"
             }
         }
@@ -29,6 +30,7 @@ final class Permissions {
             case .fullDisk: "Reads your Screen Time history from before Daybench was installed. Live tracking works without it."
             case .screen: "Lets Text Grab read text on screen and Color Picker sample colors."
             case .accessibility: "Lets Daybench paste from your clipboard history, move windows, and change how ⌘Q and the scroll wheel behave. Only needed if you use those."
+            case .calendar: "Lets Timesheets count your meetings. Daybench never adds or changes events."
             case .menuBar: "Daybench lives in the menu bar when its window is closed. If it's missing: System Settings → Menu Bar → Menu Bar Controls…, and make sure Daybench is on. On a MacBook with a notch, icons that don't fit beside it are hidden."
             }
         }
@@ -40,6 +42,7 @@ final class Permissions {
             case .fullDisk: "externaldrive.fill.badge.checkmark"
             case .screen: "rectangle.dashed.badge.record"
             case .accessibility: "accessibility"
+            case .calendar: "calendar"
             case .menuBar: "menubar.rectangle"
             }
         }
@@ -51,6 +54,7 @@ final class Permissions {
             case .fullDisk: Theme.hex(0x0A84FF)
             case .screen: Theme.hex(0xBF5AF2)
             case .accessibility: Theme.hex(0x5E5CE6)
+            case .calendar: Theme.hex(0xFF9F0A)
             case .menuBar: Theme.hex(0x8E8E93)
             }
         }
@@ -78,6 +82,7 @@ final class Permissions {
         screen = CGPreflightScreenCaptureAccess()
         accessibility = AXIsProcessTrusted()
         InputTweaks.shared.sync()
+        MeetingStore.shared.refresh()
         login = SMAppService.mainApp.status
         ToolsStore.shared.refreshNotificationStatus()
     }
@@ -94,6 +99,7 @@ final class Permissions {
         case .fullDisk: return UsageStore.shared.hasFullDiskAccess ? .granted : .missing
         case .screen: return screen ? .granted : .missing
         case .accessibility: return accessibility ? .granted : .missing
+        case .calendar: return MeetingStore.shared.allowed ? .granted : .missing
         case .menuBar: return .info
         }
     }
@@ -121,6 +127,7 @@ final class Permissions {
             if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary) {
                 open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")
             }
+        case .calendar: Task { await MeetingStore.shared.turnOn() }
         case .menuBar:
             open("x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")
         }

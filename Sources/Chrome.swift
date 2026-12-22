@@ -232,6 +232,8 @@ struct Sidebar: View {
                 .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 8)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+            UpdateNote().padding(.horizontal, 10)
             Button { store.openSettings() } label: {
                 HStack(spacing: 9) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
@@ -252,6 +254,7 @@ struct Sidebar: View {
             .controlSize(.large)
             .help("Settings: data source, notifications, theme (⌘,)")
             .padding(10)
+            }
         }
     }
 

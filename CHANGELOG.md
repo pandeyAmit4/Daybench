@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1 (2026-12-22)
+
+**New**
+- Clipboard history keeps pictures and screenshots too, and pastes them into any app. If you already had history on, switch on **Images too** in Clipboard
+- Timesheets can count the meetings in your Mac's calendar. A meeting joins the project named in its title, or the one you choose, and time you also spent working on it counts once
+- Daybench tells you when a new version is out. It asks GitHub once a day and sends nothing about you. Switch it off in Settings → About
+
+**Better**
+- Sample data fills the whole day at any hour, and no longer mixes in your own water, tools, storage or battery
+- Text in a timesheet CSV can't run as a formula in a spreadsheet
+
 ## 1.0 (2026-12-22)
 
 First public version.

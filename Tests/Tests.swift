@@ -257,6 +257,65 @@ struct Tests {
         check(Snap.allCases.allSatisfy { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil }, "so does every window move")
         check(ToolSection.allCases.allSatisfy { s in ToolID.allCases.contains { $0.section == s } }, "no section is empty")
 
+        print("Updates")
+        check(UpdateStore.isNewer("1.1", than: "1.0") && UpdateStore.isNewer("1.10", than: "1.9") && UpdateStore.isNewer("2", than: "1.9.9"), "newer versions are newer, also past 9")
+        check(!UpdateStore.isNewer("1.1", than: "1.1.0") && !UpdateStore.isNewer("1.0", than: "1.1"), "the same or an older one isn't")
+        func tag(_ t: String) -> String? { UpdateStore.version(in: Data("{\"tag_name\":\"\(t)\"}".utf8)) }
+        check(tag("v1.2") == "1.2" && tag("v1.2 click here") == nil && tag("nightly") == nil && UpdateStore.version(in: Data("oops".utf8)) == nil, "only a plain version number is accepted")
+
+        print("Clipboard pictures")
+        let pngT = "public.png", tiffT = "public.tiff", str = "public.utf8-plain-text"
+        check(ClipImages.wanted(types: [pngT, tiffT], text: nil) == .png && ClipImages.wanted(types: [tiffT], text: nil) == .tiff, "a screenshot is kept, as PNG when there is one")
+        check(ClipImages.wanted(types: [pngT, str], text: "Total 42") == nil, "copied cells stay text")
+        check(ClipImages.wanted(types: [tiffT, str], text: "https://example.com/cat.png") == .tiff, "a web picture that brings its link is a picture")
+        check(ClipImages.wanted(types: [tiffT, "public.file-url"], text: nil) == nil && ClipImages.wanted(types: [str], text: "hi") == nil, "a file's icon and plain text aren't pictures")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let one = ClipImages.encode(rep.tiffRepresentation!, isPNG: false)
+        check(one?.0.width == 40 && one?.0.height == 30 && one.map { ClipImages.isOurs($0.0.file) && $0.1.starts(with: [0x89, 0x50]) } == true, "a TIFF becomes a PNG with a safe name")
+        check(ClipImages.encode(Data("nope".utf8), isPNG: true) == nil && !ClipImages.isOurs("../clipboard.json"), "broken pictures are ignored, and only its own files can be deleted")
+        ClipImages.folder = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-test-\(UUID().uuidString)", isDirectory: true)
+        if let (info, data) = one {
+            let saved = ClipImages.write(data, info)
+            let mode = (try? FileManager.default.attributesOfItem(atPath: ClipImages.url(info).path)[.posixPermissions]) as? Int
+            check(saved && mode == 0o600 && (try? Data(contentsOf: ClipImages.url(info))) == data, "a picture is saved for you alone and reads back the same")
+            let board = NSPasteboard(name: .init("daybench-test-\(UUID().uuidString)"))
+            ClipImageProvider.put(data, on: board)
+            check(board.data(forType: .png) == data && board.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 40, "and pastes as PNG or TIFF")
+            board.releaseGlobally()
+            ClipImages.remove([info.file, "../keep.png"])
+            check(!FileManager.default.fileExists(atPath: ClipImages.url(info).path), "removing an item deletes its file")
+        }
+        try? FileManager.default.removeItem(at: ClipImages.folder)
+        func pic(_ mb: Int, pinned: Bool = false) -> ClipItem { ClipItem(text: "", date: Date(), pinned: pinned, image: ClipImage(file: "x", width: 1, height: 1, bytes: mb * 1_000_000)) }
+        let many = (0..<65).map { _ in pic(1) } + [pic(1, pinned: true)]
+        check(ClipImages.excess(many) == Set(many[60..<65].map(\.id)), "keeps the newest 60 and every pin")
+        let big = (0..<16).map { _ in pic(20) }
+        check(ClipImages.excess(big) == Set(big[15...].map(\.id)), "and stays under 300 MB")
+        let old = try? JSONDecoder().decode([ClipItem].self, from: Data(#"[{"id":"7C6B2F0E-0F0A-4C2B-9B6E-0A1B2C3D4E5F","text":"hello","date":0,"pinned":true}]"#.utf8))
+        check(old?.first?.text == "hello" && old?.first?.image == nil, "history from 1.0 still opens")
+
+        print("Meetings")
+        func counts(others: Bool = true, mine: Bool = true, link: Bool = false, own: Bool = true, allDay: Bool = false, declined: Bool = false, canceled: Bool = false, hours: Double = 1) -> Bool {
+            MeetingRules.counts(allDay: allDay, canceled: canceled, declined: declined, mine: mine, others: others, callLink: link, ownCalendar: own, seconds: hours * 3600)
+        }
+        check(counts() && counts(others: false, link: true), "meetings with others count, and so do calls in your own calendar")
+        check(!counts(others: false) && !counts(mine: false) && !counts(allDay: true) && !counts(declined: true) && !counts(canceled: true) && !counts(hours: 9), "lunch, other people's meetings, all-day, declined, canceled and very long ones don't")
+        check(!counts(mine: false, link: true) && !counts(others: false, link: true, own: false), "nor does a call you aren't part of")
+        check(MeetingRules.hasCallLink("https://us02web.zoom.us/j/123") && MeetingRules.hasCallLink("https://meet.google.com/abc-defg-hij") && !MeetingRules.hasCallLink("Room 4"), "call links are recognized")
+        let names: Set<String> = ["atlas", "atlas-web", "docs-site", "app"]
+        check(MeetingRules.match("Atlas web: planning", names) == "atlas-web" && MeetingRules.match("Atlas sync", names) == "atlas", "the title picks the project, longest name first")
+        check(MeetingRules.match("Atlassian intro", names) == nil && MeetingRules.match("App review", names) == nil && MeetingRules.match("", names) == nil, "part of a word or a very short name doesn't")
+        check(MeetingRules.key("Weekly  Sync!") == MeetingRules.key("weekly sync") && !MeetingRules.key("Weekly sync").contains("w"), "titles are remembered as fingerprints")
+        let nine = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!
+        func clock(_ min: Double) -> Date { nine.addingTimeInterval(min * 60) }
+        let work = [clock(10), clock(20), clock(30)].map(\.timeIntervalSince1970)
+        func hours(_ m: [Meeting]) -> Double { TimesheetModel.build(name: "p", path: nil, times: work, tokens: [], commits: [], meetings: m).seconds / 60 }
+        check(abs(hours([]) - 25) < 0.01, "20 minutes of work plus 5 to get started")
+        check(abs(hours([Meeting(title: "a", start: clock(0), end: clock(60))]) - 60) < 0.01, "work during a meeting counts once")
+        check(abs(hours([Meeting(title: "a", start: clock(25), end: clock(55))]) - 50) < 0.01, "a partial overlap counts once")
+        check(abs(hours([Meeting(title: "a", start: clock(120), end: clock(150)), Meeting(title: "b", start: clock(130), end: clock(140))]) - 55) < 0.01, "two meetings at the same time count once")
+        check(TimesheetModel.cell("=HYPERLINK(1)") == "\"'=HYPERLINK(1)\"" && TimesheetModel.cell("a \"b\"") == "\"a \"\"b\"\"\"", "a title can't become a spreadsheet formula")
+
         print(failures == 0 ? "\nAll passed." : "\n\(failures) failed.")
         exit(failures == 0 ? 0 : 1)
     }

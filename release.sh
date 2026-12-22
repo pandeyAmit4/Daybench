@@ -27,7 +27,7 @@ fi
 
 ./test.sh
 ./build.sh
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+codesign --force --options runtime --entitlements Resources/Daybench.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 ditto -c -k --keepParent "$APP" "$ZIP"

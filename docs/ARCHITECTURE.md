@@ -46,12 +46,13 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 | `CallWatch.swift` | Knows when you're on a call |
 | `CommandBar.swift` | `FloatingBar`, the command bar and its commands |
 | `Shortcuts.swift` | Every shortcut that works from any app: recording, clash checks, registering |
+| `Updates.swift` | The daily check for a new version, the only connection the app opens by itself |
 | `Permissions.swift`, `SettingsView.swift` | Setup, permissions, settings |
 | `Wrapped.swift` | The shareable weekly card |
 | `Theme.swift`, `Brand.swift` | Colors, surfaces, name, the move from Orbit |
 | `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | Still backgrounds, and whether the window can be seen |
 | `Soundscape.swift` | Generated music |
-| `Toolbox/` | The tools. `ToolboxCore.swift` registers them |
+| `Toolbox/` | The tools. `ToolboxCore.swift` registers them. `ClipboardImages.swift` stores copied pictures, and `Meetings.swift` reads the calendar for Timesheets |
 
 ## Things worth knowing
 
@@ -77,7 +78,7 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 
 ## Sample data
 
-`--demo`, or Settings → Data & Access → Show sample data, fills Today, Week, AI & Code, Timesheets, Wrapped and the clipboard with made-up content. Water, limits and system tools still show your own. Use it for screenshots.
+`--demo`, or Settings → Data & Access → Show sample data, fills Today, Week, AI & Code, Timesheets, Wrapped, Wellness, the clipboard, the sidebar and the tool tiles with made-up content. Limits, and the system tools once you open them, still show your own. Use it for screenshots, and look at each picture for anything of yours before you share it.
 
 ## Tests
 
