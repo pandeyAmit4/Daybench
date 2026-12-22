@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.webp" width="920" alt="Daybench showing a 24-hour dial of the day's screen time, top apps, a focus score and a category breakdown">
+  <img src="docs/images/hero.webp" width="920" alt="Daybench's Toolbox with 21 tools, the command bar with keep awake typed, and the clipboard bar listing things copied earlier">
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><b>Download</b></a> ·
-  <a href="#what-it-does">What it does</a> ·
+  <a href="#whats-bugging-you">What it fixes</a> ·
   <a href="#install">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="PRIVACY.md">Privacy</a> ·
@@ -26,35 +26,49 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Daybench is a free, native Mac app that shows where your day went and fixes the small things macOS makes harder than they should be. It replaces a drawer of single-purpose menu bar utilities with one calm window. Everything stays on your Mac: no account, no telemetry, no uploads. The one thing it asks the internet by itself is whether there's a new version, and you can switch that off.
+**Daybench is one free app for the small things that go wrong on a Mac:** the text you copied and lost, the full disk nobody can explain, the drive that won't eject, the headphones that take over your mic. It does the everyday part of about twenty separate utilities, in one calm window and a 5 MB download.
 
-*Every screenshot here uses the built-in sample data.*
+No account, no ads, no telemetry. What you do stays on your Mac.
 
-## What it does
+## What's bugging you?
 
-### See where the week went
+| When this happens | Daybench |
+|---|---|
+| You copied something, then copied over it | [Brings it back](#get-back-anything-you-copied) and pastes it where you're typing |
+| The text you need is in a picture or a video call | **Text Grab** copies it straight off the screen |
+| "Your disk is almost full" | **Storage** shows what's taking the space |
+| You deleted an app, but not its leftovers | **Uninstaller** finds what it left behind |
+| "The disk wasn't ejected" | **Disks** names the app that's holding on to it |
+| Your Mac falls asleep in the middle of a download | **Keep Awake**, for an hour or until you say so |
+| Headphones connect and your good mic is gone | **Sound** keeps the microphone you chose |
+| You hit ⌘Q instead of ⌘W | **Keyboard & Mouse** asks for ⌘Q twice |
+| A website won't take your iPhone's HEIC photos | **Converter** makes them JPEGs, without the location |
+| Downloads is a mess | **Tidy Folders** sorts it, and can undo it |
+| No sound, a frozen Finder, or sites that won't load | **Quick Fixes** has a button for each |
+| "Port 3000 is already in use" | `kill port 3000` in the command bar |
 
-A 24-hour dial for today and seven days side by side, with a focus score, deep-work streaks and a breakdown by category. Click an app to see only its hours, or a day to open it.
+Some of these need a switch or a permission first. Daybench tells you which when you open the tool.
 
-<img src="docs/images/week.webp" alt="Week page: seven stacked bars, one per day, with top apps, a focus score and a category breakdown">
+*Every screenshot here uses made-up data.*
 
-### Know what your AI tools are using
+## The parts you'll use every day
 
-Tokens and estimated cost from Claude Code, Codex, Antigravity and Copilot CLI, read from the logs those tools already keep on your Mac.
+### Get back anything you copied
 
-- **Your turn:** a card when an agent that worked for a while has finished and is waiting for you.
-- **Daily budget:** in tokens or dollars, with a warning at 80%.
-- **Burn meter:** tokens per minute, when Claude's 5-hour window should reset, and a warning when a session looks stuck in a loop.
+<table>
+  <tr>
+    <td>
+      Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> in any app, pick the text or picture you copied earlier, and it's pasted where you were typing.
+      <br><br>
+      Search it, and pin the things you paste all the time.
+      <br><br>
+      History is off until you turn it on. It stays on your Mac, and skips anything a password manager marks as private.
+    </td>
+    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar listing recently copied links, a picture, text and a color, each with a quick-paste number"></td>
+  </tr>
+</table>
 
-<img src="docs/images/ai-and-code.webp" alt="AI and Code page: tokens and estimated cost today, a seven-day chart, agents waiting for you, and the live burn meter">
-
-### Turn work into a timesheet
-
-Active time, tokens, git commits and meetings per project, with an hourly rate and a CSV export for invoicing. Meetings come from your Mac's calendar, if you want them.
-
-<img src="docs/images/timesheets.webp" alt="Timesheets: hours, tokens, commits and meetings for five projects, with an Export CSV button">
-
-### Run anything from the keyboard
+### Type what you want done
 
 <table>
   <tr>
@@ -63,34 +77,56 @@ Active time, tokens, git commits and meetings per project, with an hourly rate a
       Press <kbd>⌥</kbd> <kbd>Space</kbd> anywhere and type:
       <br><br>
       <code>keep awake 2h</code><br>
-      <code>kill port 3000</code><br>
-      <code>focus 40</code><br>
       <code>grab text</code><br>
       <code>left half</code><br>
+      <code>eject all</code><br>
+      <code>kill port 3000</code><br>
       <code>18% of 240</code><br><br>
-      or the name of any page or tool. Change the keys in Settings → Shortcuts.
+      or the name of any tool. You can change the keys.
     </td>
   </tr>
 </table>
 
-### Paste anything you copied
+### Free up space without regretting it
 
-<table>
-  <tr>
-    <td>
-      Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> in any app, pick some text or a picture you copied earlier, and it's pasted where you were typing.
-      <br><br>
-      History is off until you turn it on. It stays on your Mac, and skips anything a password manager marks as private.
-    </td>
-    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar listing recently copied links, a picture, text and a color, each with a quick-paste number"></td>
-  </tr>
-</table>
+See which folders and large files fill the disk. Remove an app together with its settings, caches and helpers, or clean up after apps you deleted long ago.
 
-### Fix the small stuff
+You see every file before anything moves, and it all goes to the Trash, so you can put it back. There's no "clean everything" button.
 
-Twenty-one tools, one tile each. Pin the ones you use to the sidebar and the menu bar.
+### Fix it without searching the web
 
-<img src="docs/images/toolbox.webp" alt="Toolbox: a grid of tool tiles in five groups, from everyday tools to system and projects">
+<img src="docs/images/quick-fixes.webp" alt="Quick Fixes: buttons to restart Finder, the Dock or the menu bar, flush DNS, fix lost sound and rebuild Spotlight">
+
+**Health Check** looks at storage, memory, startup items and battery, and gives you a fix for each problem it finds. **Startup Items** shows what starts by itself, and switches off what you don't need.
+
+### Get through calls
+
+Reminders and app limits wait while your mic or camera is in use. Your chosen microphone stays put when headphones connect. **World Clock** shows a good time to call someone in another city.
+
+### Take a proper break
+
+Water and stretch reminders, 20-20-20 eye breaks, and a figure that shows you each of 15 stretches. Focus sessions hide distracting apps, and app limits step in when time's up.
+
+<img src="docs/images/wellness.webp" alt="Wellness page: water tracker, suggested stretch routine and a library of illustrated stretches">
+
+## If you code
+
+- **Your turn:** a card tells you when Claude Code, Codex or Copilot CLI has finished and is waiting for you.
+- **AI spending:** tokens and estimated cost by project and model, a daily budget, and a warning when a session looks stuck in a loop.
+- **Ports:** what's listening, from which folder, with a stop button.
+- **Timesheets:** hours, commits and meetings per project, as a CSV you can invoice from.
+
+<img src="docs/images/ai-and-code.webp" alt="AI and Code page: tokens and estimated cost today, a seven-day chart, agents waiting for you, and the live burn meter">
+
+## And where the time went
+
+If you're curious, Daybench also shows your screen time by hour, app and category, with a focus score and a weekly view. If you're not, never open that page; the tools don't need it.
+
+<img src="docs/images/week.webp" alt="Week page: seven stacked bars, one per day, with top apps, a focus score and a category breakdown">
+
+## All 21 tools
+
+Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ignore the rest.
 
 | Tool | What it does |
 |---|---|
@@ -116,26 +152,7 @@ Twenty-one tools, one tile each. Pin the ones you use to the sidebar and the men
 | **Ports** | What's listening on each port, from which folder, with a stop button |
 | **Timesheets** | Hours, tokens, commits and meetings per project, as a CSV |
 
-### Look after yourself
-
-Water and stretch reminders, 20-20-20 eye breaks, and a coach whose animated figure shows each of 15 stretches. Focus sessions hide distracting apps, and app limits hide an app once its time is up. While you're on a call, all of it waits.
-
-<img src="docs/images/wellness.webp" alt="Wellness page: water tracker, suggested stretch routine and a library of illustrated stretches">
-
-### Make it yours
-
-<table>
-  <tr>
-    <td width="62%"><img src="docs/images/settings.webp" alt="Settings: five themes, with Crimson selected"></td>
-    <td><img src="docs/images/wrapped.webp" alt="Weekly Wrapped card: The Deep Diver, 52 hours 22 minutes, focus score 74"></td>
-  </tr>
-  <tr>
-    <td align="center">Five themes, on Liquid Glass or solid surfaces</td>
-    <td align="center">Your week as a card to share</td>
-  </tr>
-</table>
-
-There's background music too: five tracks generated live on your Mac, with nothing to download.
+There are also five themes, on Liquid Glass or solid surfaces, and five tracks of background music made live on your Mac. [All features](docs/FEATURES.md) has the details.
 
 ## Install
 
@@ -203,6 +220,8 @@ Daybench also **opens at login** from the first launch, so tracking and limits k
 You can change or turn off every shortcut that works from any app. The others work while Daybench is in front.
 
 ## Common questions
+
+**Does it send anything anywhere?** Not about you. By itself it only asks GitHub once a day for the newest version number, and you can switch that off. The Network tool runs a speed test when you press the button.
 
 **Why does macOS show such a strong warning for Full Disk Access?** It shows the same one for every app. You can skip it: only older history needs it.
 
