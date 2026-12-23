@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Better**
+- Reminder cards are real Liquid Glass, or solid if you chose Solid surfaces, with clearer buttons. The ring around the picture shows how long the card stays
+
+**Fixed**
+- The Wellness page kept redrawing while it was open, which used far more processor time than it should. A stretch you point at now moves for 8 seconds, not for as long as the pointer is there
+
 ## 1.1 (2026-12-22)
 
 **New**

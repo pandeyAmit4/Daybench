@@ -190,7 +190,8 @@ struct MovementCard: View {
         let (routine, why) = w.suggestion()
         let tint = Category.connect.color
         let interval = TimeInterval(w.settings.stretchInterval * 60)
-        let frac = min(1, w.sinceStretch / max(interval, 1))
+        // In whole minutes, like the number inside. A new value every second kept the ring animating, and the page redrawing, all the time.
+        let frac = min(1, (w.sinceStretch / 60).rounded(.down) * 60 / max(interval, 1))
         VStack(alignment: .leading, spacing: 16) {
             CardHeader(title: "Movement", symbol: "figure.cooldown", trailing: "\(w.movesToday.count) routine\(w.movesToday.count == 1 ? "" : "s") today")
             HStack(alignment: .center, spacing: 22) {
@@ -299,14 +300,16 @@ struct StretchLibraryCard: View {
 struct StretchTile: View {
     var stretch: Stretch
     @State private var hover = false
+    @State private var acting = false
 
     var body: some View {
         let s = stretch
         let tint = s.area.tint
         Button { WellnessStore.shared.startStretch(s) } label: {
             HStack(alignment: .top, spacing: 12) {
-                // Still until you hover, then it acts the stretch out.
-                StretchFigure(stretch: s, animated: hover)
+                // Still until you hover, then it acts the stretch out for a few seconds. A pointer can rest here for
+                // an hour, and every frame redraws the glass card around the figure.
+                StretchFigure(stretch: s, animated: acting)
                     .padding(2)
                     .frame(width: 58, height: 58)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(tint.opacity(0.12)))
@@ -331,6 +334,11 @@ struct StretchTile: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(.smooth(duration: 0.2)) { hover = h } }
+        .task(id: hover) {
+            acting = hover
+            guard hover, (try? await Task.sleep(for: .seconds(8))) != nil else { return }
+            acting = false
+        }
         .help(s.steps.joined(separator: "\n"))
     }
 }

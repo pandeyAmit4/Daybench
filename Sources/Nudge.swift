@@ -206,6 +206,8 @@ final class NudgeCenter {
         model.elapsed = 0
         model.shown = false
         model.hovering = false
+        // Glass follows the panel's own light or dark look, not the view's.
+        p.appearance = NSAppearance(named: Theme.current.isLight ? .aqua : .darkAqua)
         hosting?.rootView = NudgeCardView(model: model)
         // Measure with a throwaway hosting view: the panel's own view has sizing turned off (to keep it
         // from resizing while it animates), so its fittingSize is zero, which put the card off-screen.
@@ -388,66 +390,137 @@ struct NudgeCardView: View {
 
     private func card(_ n: Nudge, _ t: Theme) -> some View {
         let tint = n.kind.tint
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        return HStack(alignment: .top, spacing: 14) {
-            NudgeArt(kind: n.kind, detail: n.detail, size: 62, animated: true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(n.kind == .info ? Brand.name.uppercased() : "\(Brand.name.uppercased()) · \(n.kind.label.uppercased())")
-                        .font(.system(size: 9.5, weight: .bold)).tracking(1.3)
-                        .foregroundStyle(tint)
-                    Spacer()
-                    Button { NudgeCenter.shared.dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                            .frame(width: 20, height: 20)
-                            .background(Circle().fill(Ink.o(0.1)))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Ink.o(0.7))
-                    .opacity(model.hovering ? 1 : 0.35)
-                }
-                Text(n.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Ink.c)
-                Text(n.body)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Ink.o(0.72))
-                    .fixedSize(horizontal: false, vertical: true)
-                if !n.actions.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(n.actions, id: \.self) { a in
-                            if a.primary {
-                                Button(a.title) { NudgeCenter.shared.perform(a.id, kind: n.kind) }
-                                    .buttonStyle(TintButtonStyle(tint: tint))
-                            } else {
-                                Button(a.title) { NudgeCenter.shared.perform(a.id, kind: n.kind) }
-                                    .softButton(compact: true)
-                            }
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                NudgeArt(kind: n.kind, detail: n.detail, size: 54, animated: true, ring: false)
+                    .background(Circle().fill(t.base.opacity(t.isLight ? 0.55 : 0.5)))   // keeps the figure clear over anything
+                    .overlay(TimeLeftRing(model: model, tint: tint))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Text(Brand.name).foregroundStyle(Ink.o(0.8))
+                        if n.kind != .info {
+                            Text("·").foregroundStyle(Ink.o(0.5))
+                            Text(n.kind.label).foregroundStyle(Ink.o(0.8))
                         }
                     }
-                    .padding(.top, 6)
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.trailing, 26)
+                    Text(n.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.c)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(n.body)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Ink.o(0.75))
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !n.actions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(n.actions, id: \.self) { a in
+                        Button(a.title) { NudgeCenter.shared.perform(a.id, kind: n.kind) }
+                            .buttonStyle(NudgeButtonStyle(tint: a.primary ? tint : nil))
+                    }
                 }
             }
         }
         .padding(16)
         .frame(width: 384, alignment: .leading)
-        .background(shape.fill(t.base.mix(with: tint, by: t.isLight ? 0.06 : 0.1)))
-        .overlay(shape.strokeBorder(LinearGradient(colors: [tint.opacity(0.75), tint.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-        .overlay(alignment: .bottom) {
-            GeometryReader { geo in
-                Capsule().fill(tint)
-                    .frame(width: geo.size.width * max(0, 1 - model.elapsed / model.lifetime), height: 2)
-                    .animation(.linear(duration: 0.1), value: model.elapsed)
+        .overlay(alignment: .topTrailing) {
+            Button { NudgeCenter.shared.dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Ink.o(0.75))
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Ink.o(0.12)))
+                    .contentShape(Circle())
             }
-            .frame(height: 2)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 1)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .opacity(model.hovering ? 1 : 0.5)
+            .animation(.easeOut(duration: 0.15), value: model.hovering)
+            .padding(12)
         }
-        .clipShape(shape)
-        .shadow(color: .black.opacity(t.isLight ? 0.18 : 0.5), radius: 18, y: 10)
+        .modifier(NudgeSurface(shape: shape, tint: tint))
         .contentShape(shape)
         .onHover { model.hovering = $0 }
         .onTapGesture { NudgeCenter.shared.perform("open", kind: n.kind) }
+    }
+}
+
+/// Real glass over whatever is behind the card, or a solid card when Solid surfaces are chosen.
+private struct NudgeSurface: ViewModifier {
+    var shape: RoundedRectangle
+    var tint: Color
+
+    func body(content: Content) -> some View {
+        let t = Theme.current
+        // A light from above: bright along the top edge, gone by the middle.
+        let edge = LinearGradient(colors: [.white.opacity(t.isLight ? 0.7 : 0.28), .white.opacity(t.isLight ? 0.25 : 0.06)], startPoint: .top, endPoint: .bottom)
+        // The kind's color glows softly from behind the artwork instead of outlining the card.
+        let glow = RadialGradient(colors: [tint.opacity(t.isLight ? 0.14 : 0.18), .clear], center: UnitPoint(x: 0.1, y: 0.2), startRadius: 0, endRadius: 210)
+        if Surface.glass {
+            content
+                .background(shape.fill(glow))
+                // macOS limits how dark tinted glass gets, so over a white page the text needs this too.
+                .background(shape.fill(t.base.opacity(t.isLight ? 0.35 : 0.42)))
+                .glassEffect(.regular.tint(t.base.opacity(0.5)), in: shape)
+                .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
+        } else {
+            content
+                .background(shape.fill(glow))
+                .background(shape.fill(t.base.mix(with: t.ink, by: t.isLight ? 0 : 0.07)).shadow(color: .black.opacity(t.isLight ? 0.18 : 0.45), radius: 16, y: 8))
+                .overlay(shape.strokeBorder(t.cardStroke, lineWidth: 1).allowsHitTesting(false))
+        }
+    }
+}
+
+/// Runs down around the artwork until the card leaves, and waits while the pointer is on it.
+/// Its own view, so the rest of the card isn't redrawn ten times a second.
+private struct TimeLeftRing: View {
+    let model: NudgeCardModel
+    var tint: Color
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: max(0, 1 - model.elapsed / model.lifetime))
+            .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .padding(1)
+            .animation(.linear(duration: 0.1), value: model.elapsed)
+            .accessibilityHidden(true)
+    }
+}
+
+/// macOS greys out its own glass buttons in a window that isn't in front, and a notification never is.
+/// These look the same either way. No tint means the quieter, secondary button.
+struct NudgeButtonStyle: ButtonStyle {
+    var tint: Color?
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, tint: tint) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        var tint: Color?
+        @State private var hover = false
+
+        var body: some View {
+            let t = Theme.current
+            configuration.label
+                .font(.system(size: 12.5, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(tint == nil ? t.ink : (t.isLight ? Color.white : t.base))
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .background(Capsule().fill(tint ?? Ink.o(hover ? 0.19 : 0.12)))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(tint == nil ? 0.16 : 0.4), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .brightness(tint != nil && hover ? 0.05 : 0)
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: hover)
+                .onHover { hover = $0 }
+        }
     }
 }
 
@@ -474,6 +547,8 @@ struct NudgeArt: View {
     var size: CGFloat
     /// Only the reminder card moves, for the few seconds it's on screen.
     var animated = false
+    /// Off when something else draws the ring, like the card's time left.
+    var ring = true
 
     var body: some View {
         if animated {
@@ -491,12 +566,16 @@ struct NudgeArt: View {
         let tint = kind.tint
         ZStack {
             Circle().fill(tint.opacity(0.14))
-            Circle().strokeBorder(tint.opacity(0.45), lineWidth: 1)
-            Circle()
-                .trim(from: 0, to: 0.28)
-                .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(t * 50))
-                .padding(3)
+            if ring {
+                Circle().strokeBorder(tint.opacity(0.45), lineWidth: 1)
+                Circle()
+                    .trim(from: 0, to: 0.28)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(t * 50))
+                    .padding(3)
+            } else {
+                Circle().strokeBorder(tint.opacity(0.22), lineWidth: 2)
+            }
             glyph(t, tint)
         }
     }
