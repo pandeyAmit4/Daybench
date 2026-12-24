@@ -23,6 +23,8 @@ struct StorageFolder: Identifiable {
     var hint: String
     /// Folders whose contents apps rebuild by themselves, so clearing them is safe.
     var clearable: Bool
+    /// Holds every app's cache side by side, some still in use and some not rebuilt. Nothing in it starts ticked.
+    var mixed = false
     var size: Int64? = nil
     var id: String { path }
     var url: URL { URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
@@ -39,7 +41,7 @@ final class StorageModel {
         .init(name: "Movies", path: "~/Movies", symbol: "film", hint: "Videos and screen recordings", clearable: false),
         .init(name: "Pictures", path: "~/Pictures", symbol: "photo", hint: "Includes the Photos library", clearable: false),
         .init(name: "Music", path: "~/Music", symbol: "music.note", hint: "Music and GarageBand files", clearable: false),
-        .init(name: "App caches", path: "~/Library/Caches", symbol: "shippingbox", hint: "Apps rebuild these when needed", clearable: true),
+        .init(name: "App caches", path: "~/Library/Caches", symbol: "shippingbox", hint: "Apps rebuild most of these", clearable: true, mixed: true),
         .init(name: "Xcode build files", path: "~/Library/Developer/Xcode/DerivedData", symbol: "hammer", hint: "Rebuilt on the next build", clearable: true),
         .init(name: "iOS Simulators", path: "~/Library/Developer/CoreSimulator/Devices", symbol: "iphone", hint: "Manage in Xcode → Devices", clearable: false),
         .init(name: "iPhone & iPad backups", path: "~/Library/Application Support/MobileSync/Backup", symbol: "iphone.gen3", hint: "Old device backups", clearable: false),
@@ -160,7 +162,7 @@ final class StorageModel {
                         let last = [v.contentAccessDate, v.creationDate, v.contentModificationDate, opened].compactMap { $0 }.max() ?? .distantPast
                         guard last < cutoff else { continue }
                         let size = v.isDirectory == true ? FileSize.of(u) : Int64(v.totalFileAllocatedSize ?? 0)
-                        r.append(TrashCandidate(url: u, size: size, note: "Last used \(last.formatted(date: .abbreviated, time: .omitted))"))
+                        r.append(TrashCandidate(url: u, size: size, note: "Last used \(last.formatted(date: .abbreviated, time: .omitted))", checked: false))
                     }
                     c.resume(returning: r.sorted { $0.size > $1.size })
                 }
@@ -169,11 +171,20 @@ final class StorageModel {
         }
     }
 
-    func contents(of folder: StorageFolder) async -> [TrashCandidate] {
+    func contents(of folder: StorageFolder, running: [String]? = nil) async -> [TrashCandidate] {
         let items = (try? FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let running = running ?? NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         var r: [TrashCandidate] = []
-        for u in items { r.append(TrashCandidate(url: u, size: await FileSize.ofAsync(u))) }
+        for u in items where !folder.mixed || Self.offersCache(u.lastPathComponent, running: running) {
+            r.append(TrashCandidate(url: u, size: await FileSize.ofAsync(u), checked: !folder.mixed))
+        }
         return r.sorted { $0.size > $1.size }
+    }
+
+    /// Leaves out macOS's own caches and those of apps that are open.
+    nonisolated static func offersCache(_ name: String, running: [String]) -> Bool {
+        let n = name.lowercased(), key = LeftoverScanner.productKey(n)
+        return !n.hasPrefix("com.apple.") && !(n.contains(".") && running.contains { LeftoverScanner.productKey($0.lowercased()) == key })
     }
 }
 
@@ -259,7 +270,8 @@ struct StorageView: View {
                             FolderRow(folder: f, maxSize: maxSize) {
                                 Task {
                                     let items = await model.contents(of: f)
-                                    review = ReviewRequest(title: "Clear \(f.name)", detail: "\(f.hint). Pick what to move to the Trash.", items: items)
+                                    review = ReviewRequest(title: "Clear \(f.name)", detail: f.mixed ? "Nothing is ticked yet. Quit an app before you remove its cache. Caches of open apps with a known name, and macOS's own, aren't listed."
+                                                                : "\(f.hint). Pick what to move to the Trash.", items: items)
                                 }
                             }
                         }
@@ -292,7 +304,7 @@ struct StorageView: View {
                             Text("\(model.oldDownloads.count) items you haven't opened in 90 days, \(Fmt.bytes(total)) in all.")
                                 .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.65))
                             Button("Review old downloads…") {
-                                review = ReviewRequest(title: "Old downloads", detail: "Files in Downloads not opened for 90 days. Untick anything you want to keep.", items: model.oldDownloads)
+                                review = ReviewRequest(title: "Old downloads", detail: "Files in Downloads not opened for 90 days. Nothing is ticked yet. Tick what you no longer need.", items: model.oldDownloads)
                             }
                             .softButton(compact: true)
                         }
@@ -484,7 +496,7 @@ final class UninstallerModel {
         Task {
             let size: Int64
             if let known = sizes[app.url] { size = known } else { size = await FileSize.ofAsync(app.url) }
-            let found = await Self.findLeftovers(app)
+            let found = await Self.findLeftovers(app, others: apps)
             guard selected == app else { return }   // another app was picked meanwhile
             appSize = size
             leftovers = found
@@ -492,8 +504,40 @@ final class UninstallerModel {
         }
     }
 
+    /// True if a file named after a bundle ID is this app's: "com.acme.app.plist", but not "com.acme.app-pro.plist",
+    /// nor "com.acme.app.beta.plist" while the beta is installed.
+    nonisolated static func owns(_ file: String, _ id: String, others: [String] = []) -> Bool {
+        func matches(_ id: String) -> Bool { file == id || file.hasPrefix(id + ".") || file.hasSuffix("." + id) }
+        return matches(id) && !others.contains { $0.hasPrefix(id + ".") && matches($0) }
+    }
+
+    /// Browsers keep your profiles under a name of their own.
+    nonisolated static let profiles = ["com.google.Chrome": "Google/Chrome", "com.google.Chrome.beta": "Google/Chrome Beta", "com.google.Chrome.canary": "Google/Chrome Canary",
+                                       "com.brave.Browser": "BraveSoftware/Brave-Browser", "com.microsoft.edgemac": "Microsoft Edge", "org.mozilla.firefox": "Firefox",
+                                       "company.thebrowser.Browser": "Arc", "com.vivaldi.Vivaldi": "Vivaldi", "org.chromium.Chromium": "Chromium"]
+
+    /// Places that aren't named after the app's ID. Editors built on VS Code say where theirs are in product.json.
+    nonisolated static func ownPlaces(_ app: InstalledApp, home: URL) -> (data: [URL], caches: [URL]) {
+        let lib = home.appendingPathComponent("Library")
+        var data: [URL] = [], caches: [URL] = []
+        if let p = profiles[app.bundleID ?? ""] {
+            data.append(lib.appendingPathComponent("Application Support/" + p)); caches.append(lib.appendingPathComponent("Caches/" + p))
+        }
+        // Names come from a file inside the app, so take only plain ones: nothing that could point at another folder.
+        func plain(_ s: String?) -> String? { s.flatMap { $0.count > 1 && $0 != ".." && !$0.contains("/") ? $0 : nil } }
+        if let d = try? Data(contentsOf: app.url.appendingPathComponent("Contents/Resources/app/product.json")),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["dataFolderName"] != nil {
+            if let n = plain(j["nameShort"] as? String) { data.append(lib.appendingPathComponent("Application Support/" + n)) }
+            if let n = plain(j["dataFolderName"] as? String), n.hasPrefix(".") { data.append(home.appendingPathComponent(n)) }
+        }
+        let fm = FileManager.default
+        return (data.filter { fm.fileExists(atPath: $0.path) }, caches.filter { fm.fileExists(atPath: $0.path) })
+    }
+
     /// Only exact matches on the app's bundle ID or name, in the places macOS apps keep their data.
-    static func findLeftovers(_ app: InstalledApp) async -> [TrashCandidate] {
+    static func findLeftovers(_ app: InstalledApp, others: [InstalledApp] = []) async -> [TrashCandidate] {
+        let otherIDs = others.filter { $0.url != app.url }.compactMap(\.bundleID)
+        let twin = app.bundleID.map(otherIDs.contains) ?? false   // a second copy uses the same files
         let lib = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library")
         let fm = FileManager.default
         var found: [URL] = []
@@ -508,18 +552,33 @@ final class UninstallerModel {
             }
         }
         if let id = app.bundleID {
-            let prefixed: [(String, String)] = [("Preferences", id), ("Preferences/ByHost", id), ("LaunchAgents", id), ("Group Containers", id), ("Cookies", id)]
-            for (folder, prefix) in prefixed {
+            for folder in ["Preferences", "Preferences/ByHost", "LaunchAgents", "Group Containers", "Cookies"] {
                 let dir = lib.appendingPathComponent(folder)
-                for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix(prefix) || (folder == "Group Containers" && f.hasSuffix("." + id)) {
+                for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where owns(f, id, others: otherIDs) {
                     found.append(dir.appendingPathComponent(f))
                 }
             }
         }
+        let own = ownPlaces(app, home: URL(fileURLWithPath: NSHomeDirectory()))
+        let personal = Set(own.data.map(\.standardizedFileURL.path))
+        found += own.data + own.caches
         var seen = Set<String>()
+        found = found.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        // All at once: a browser's folders hold tens of thousands of small files.
+        let sizes = await withTaskGroup(of: (URL, Int64).self) { group in
+            for u in found {
+                group.addTask {
+                    let kb = await Shell.run("/usr/bin/du", ["-sk", u.path]).out.split(separator: "\t").first.flatMap { Int64($0) }
+                    return (u, (kb ?? 0) * 1024)
+                }
+            }
+            return await group.reduce(into: [URL: Int64]()) { $0[$1.0] = $1.1 }
+        }
         var out: [TrashCandidate] = []
-        for u in found where seen.insert(u.standardizedFileURL.path).inserted {
-            out.append(TrashCandidate(url: u, size: await FileSize.ofAsync(u), note: u.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))
+        for u in found {
+            let mine = personal.contains(u.standardizedFileURL.path)
+            let why = twin ? "Another copy of this app uses it too. " : mine ? "Your settings, extensions or profiles. " : ""
+            out.append(TrashCandidate(url: u, size: sizes[u] ?? 0, note: why + u.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), checked: !twin && !mine))
         }
         return out.sorted { $0.size > $1.size }
     }
@@ -532,9 +591,12 @@ struct AppRemovalView: View {
     @State private var protected: InstalledApp?
     @State private var stillThere: InstalledApp?
     @State private var movedCount = 0
+    @State private var ticks = 0
 
     var body: some View {
         apps
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in ticks += 1 }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in ticks += 1 }
         .alert(protected.map { "\($0.name) needs your password to remove" } ?? "", isPresented: Binding(get: { protected != nil }, set: { if !$0 { protected = nil } }), presenting: protected) { app in
             Button("Remove with Password…") { Task { await removeAsAdmin(app) } }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
@@ -609,7 +671,9 @@ struct AppRemovalView: View {
             ScrollView(.vertical) {
             VStack(spacing: 18) {
                 if let app = model.selected {
-                    let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID ?? "-").first
+                    let _ = ticks   // look again when an app opens or quits
+                    let copies = AppCopies.of(app.bundleID ?? "-")
+                    let running = copies.main != nil || !copies.hidden.isEmpty
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 16) {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 64, height: 64)
@@ -618,24 +682,30 @@ struct AppRemovalView: View {
                                 Text(app.bundleID ?? "No bundle ID").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.o(0.5))
                             }
                             Spacer()
-                            BigStat(value: Fmt.bytes(model.appSize + model.leftovers.reduce(0) { $0 + $1.size }), caption: "in all")
+                            BigStat(value: model.searching ? "…" : Fmt.bytes(model.appSize + model.leftovers.reduce(0) { $0 + $1.size }), caption: "in all")
                         }
                         if app.bundleID == Bundle.main.bundleIdentifier {
                             Label("This is Daybench itself.", systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(Category.social.color)
                         }
                         HStack(spacing: 10) {
-                            if let running {
-                                Button("Quit \(app.name) first") { running.terminate() }.softButton(compact: true)
+                            if let main = copies.main {
+                                Button("Quit \(app.name) first") { main.terminate() }.softButton(compact: true)
+                            } else if running {
+                                Button("Quit Hidden Copies") { copies.hidden.forEach { $0.terminate() } }.softButton(compact: true)
                             }
                             Button("Review and remove…") { review = true }
                                 .accentButton(compact: true)
-                                .disabled(model.searching || running != nil)
+                                .disabled(model.searching || running)
                             if model.searching { ProgressView().controlSize(.small) }
+                        }
+                        if copies.main == nil, running {
+                            Text("A script or another app is running \(copies.hidden.count) hidden cop\(copies.hidden.count == 1 ? "y" : "ies") of \(app.name). Quitting them stops that work.")
+                                .font(.system(size: 12)).foregroundStyle(Category.social.color).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .glassCard(padding: 22)
 
-                    ToolCard("Files it left in your Library", symbol: "folder", accessory: {
+                    ToolCard("Files it keeps", symbol: "folder", accessory: {
                         Text(model.searching ? "Looking…" : "\(model.leftovers.count) found").font(.system(size: 11)).foregroundStyle(Ink.o(0.45))
                     }) {
                         if model.leftovers.isEmpty && !model.searching {
@@ -646,8 +716,8 @@ struct AppRemovalView: View {
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: "trash.square").font(.system(size: 40)).foregroundStyle(Ink.o(0.25))
-                        Text("Pick an app to see everything it installed").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.o(0.6))
-                        Text("Dragging an app to the Trash leaves its settings, caches and helpers behind. Daybench finds those by the app's exact ID and moves them to the Trash with it.")
+                        Text("Pick an app to see the files it keeps").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.o(0.6))
+                        Text("Dragging an app to the Trash leaves its settings, caches and helpers behind. Daybench finds what's stored under the app's own ID or name, and moves it to the Trash with the app. A few apps keep files elsewhere too.")
                             .font(.system(size: 12)).foregroundStyle(Ink.o(0.5)).multilineTextAlignment(.center).frame(maxWidth: 420)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 70)
@@ -663,7 +733,7 @@ struct AppRemovalView: View {
         .sheet(isPresented: $review) {
             if let app = model.selected {
                 TrashReviewSheet(title: "Remove \(app.name)",
-                                 detail: "The app and the files it left behind. Untick anything you want to keep, such as settings you might reuse.",
+                                 detail: "The app and the files it keeps. Untick anything you want to keep. Profiles and extensions start unticked, because they can hold things you can't get back.",
                                  items: [TrashCandidate(url: app.url, size: model.appSize, note: app.url.deletingLastPathComponent().path)] + model.leftovers) { moved, failed in
                     if failed.contains(app.url.lastPathComponent) {
                         // The app itself needs an administrator: explain, and offer the password route.

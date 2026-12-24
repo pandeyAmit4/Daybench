@@ -109,12 +109,20 @@ enum HealthChecks {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 else { return nil }
-        let free = Double(level) / 100
-        let l: HealthFinding.Level = free > 0.3 ? .good : (free > 0.15 ? .fair : .poor)
-        return HealthFinding(id: "memory", title: "Memory", symbol: "memorychip.fill",
-                             value: "\(level)% available", detail: l == .good ? "No memory pressure." : "Apps are competing for memory, which slows everything down.",
-                             level: l, weight: 2, points: min(1, free / 0.35), fix: l == .good ? .none : .tool(.pulse),
-                             fixTitle: l == .good ? nil : "See What's Using It")
+        return memory(available: Int(level), pressure: .now())
+    }
+
+    /// Judged by the pressure macOS reports, like the Cleaner. The share available alone says little: macOS fills spare memory on purpose.
+    static func memory(available: Int, pressure: MemoryModel.Pressure) -> HealthFinding {
+        let l: HealthFinding.Level = switch pressure { case .normal: .good; case .high: .fair; case .critical: .poor }
+        let detail = switch pressure {
+        case .normal: "No memory pressure."
+        case .high: "Memory is getting tight, which can slow things down."
+        case .critical: "Apps are competing for memory, which slows everything down."
+        }
+        let points = switch pressure { case .normal: 1.0; case .high: 0.5; case .critical: 0.1 }
+        return HealthFinding(id: "memory", title: "Memory", symbol: "memorychip.fill", value: "\(available)% available", detail: detail,
+                             level: l, weight: 2, points: points, fix: l == .good ? .none : .tool(.pulse), fixTitle: l == .good ? nil : "See What's Using It")
     }
 
     static func cpu() -> HealthFinding? {
@@ -147,10 +155,10 @@ enum HealthChecks {
     }
 
     static func startup(_ items: [StartupItem]) -> HealthFinding? {
-        let n = items.filter(\.on).count
+        let n = items.filter { $0.on && $0.automatic && !$0.missing }.count
         let l: HealthFinding.Level = n <= 8 ? .good : (n <= 16 ? .fair : .poor)
         return HealthFinding(id: "startup", title: "Startup items", symbol: "power.circle",
-                             value: "\(n) background items",
+                             value: "\(n) start by themselves",
                              detail: l == .good ? "A normal amount of helpers start with your Mac." : "Many helpers start with your Mac. Each one costs memory and slows login.",
                              level: l, weight: 1.5, points: max(0, min(1, 1 - Double(n - 8) / 16)),
                              fix: .tool(.startup), fixTitle: "Review Startup Items")

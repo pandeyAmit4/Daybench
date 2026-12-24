@@ -125,11 +125,10 @@ final class StackStore {
     // MARK: Live state
 
     func refreshRunning() {
-        var map: [String: NSRunningApplication] = [:]
-        for app in NSWorkspace.shared.runningApplications {
-            if let id = app.bundleIdentifier, apps.contains(where: { $0.id == id }) { map[id] = app }
-        }
-        running = map
+        let known = Set(apps.map(\.id))
+        // Only the copy with your windows counts as running, not hidden ones a script started.
+        running = Dictionary(grouping: NSWorkspace.shared.runningApplications.filter { known.contains($0.bundleIdentifier ?? "") }) { $0.bundleIdentifier ?? "" }
+            .compactMapValues { AppCopies.sort($0).main }
     }
 
     func startMonitoring() {
@@ -191,7 +190,7 @@ final class StackStore {
             app.unhide()
             app.activate()
         } else if let url = apps.first(where: { $0.id == id })?.url ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            AppCopies.open(url, id: id)
         }
     }
 
@@ -201,9 +200,7 @@ final class StackStore {
     func launch(_ w: Workspace, focus: Bool) {
         for id in w.apps {
             if let url = apps.first(where: { $0.id == id })?.url ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                let cfg = NSWorkspace.OpenConfiguration()
-                cfg.activates = id == w.apps.first
-                NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+                AppCopies.open(url, id: id, activate: id == w.apps.first)
             }
         }
         guard focus else { return }

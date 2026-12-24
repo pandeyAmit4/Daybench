@@ -554,6 +554,11 @@ struct MemoryUser: Identifiable, Hashable {
 final class MemoryModel {
     enum Pressure: Int32 {
         case normal = 1, high = 2, critical = 4
+        /// What macOS itself says.
+        static func now() -> Pressure {
+            var level: Int32 = 0, size = MemoryLayout<Int32>.size
+            return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? Pressure(rawValue: level) ?? .normal : .normal
+        }
         var text: String { switch self { case .normal: "Normal"; case .high: "High"; case .critical: "Very high" } }
         var color: Color { switch self { case .normal: Category.connect.color; case .high: Category.social.color; case .critical: Category.play.color } }
         var advice: String {
@@ -575,18 +580,16 @@ final class MemoryModel {
     func sample() {
         used = PulseModel.memoryUsed()
         swap = PulseModel.swapUsed()
-        var level: Int32 = 0, size = MemoryLayout<Int32>.size
-        if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 { pressure = Pressure(rawValue: level) ?? .normal }
+        pressure = .now()
         let running: [MemoryUser] = NSWorkspace.shared.runningApplications.compactMap { a in
             guard a.activationPolicy != .prohibited, let u = a.bundleURL, u.pathExtension == "app" else { return nil }
             return MemoryUser(id: u.path, name: a.localizedName ?? u.deletingPathExtension().lastPathComponent, bytes: 0)
         }.map { (m: MemoryUser) in
             var m = m
-            let all = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == m.id }.map(\.processIdentifier)
-            let own = Self.split(all.map { ($0, Self.parent($0)) })
-            m.pid = own.main
-            m.copies = own.copies
-            m.starter = own.copies.first.flatMap(Self.parent).flatMap(Self.name)
+            let own = AppCopies.sort(NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == m.id })
+            m.pid = own.main?.processIdentifier
+            m.copies = own.hidden.map(\.processIdentifier)
+            m.starter = m.copies.first.flatMap(AppCopies.parent).flatMap { $0 == 1 ? nil : Self.name($0) }
             return m
         }
         Task {
@@ -594,19 +597,6 @@ final class MemoryModel {
             apps = r.apps
             others = r.others
         }
-    }
-
-    /// Apps you open belong to macOS itself (process 1). Of several copies, the others were started by a program.
-    nonisolated static func split(_ all: [(pid: pid_t, parent: pid_t?)]) -> (main: pid_t?, copies: [pid_t]) {
-        guard all.count > 1 else { return (all.first?.pid, []) }
-        let main = all.first { $0.parent == 1 }?.pid
-        return (main, all.map(\.pid).filter { $0 != main })
-    }
-
-    nonisolated static func parent(_ pid: pid_t) -> pid_t? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? pid_t(info.pbi_ppid) : nil
     }
 
     nonisolated static func name(_ pid: pid_t) -> String? {

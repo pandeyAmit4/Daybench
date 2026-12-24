@@ -14,6 +14,11 @@
 - Reminder cards are real Liquid Glass, or solid if you chose Solid surfaces, with clearer buttons. The ring around the picture shows how long the card stays
 
 **Fixed**
+- Removing an app could also take the settings of another app with a similar ID, such as Antigravity and Antigravity IDE
+- Removing a browser or an editor based on VS Code missed most of its files. Profiles and extensions are listed now, and start unticked
+- Storage ticked every app cache and old download for you. Now you choose, and caches of open apps aren't offered
+- Health Check could say there was no memory pressure when macOS reported some, and counted helpers that only run when needed as startup items
+- Opening an app from AI & Code, or quitting it before removal, could pick a hidden copy started by a script
 - Leftovers listed some files that installed apps still use, such as Microsoft's sign-in service and Adobe's updater. It now looks inside every app, and only shows files whose maker still has an app on your Mac
 - Old downloads could include files you had opened recently, because macOS doesn't always update the date it relied on
 - Large files, here and in Storage, missed AI models and other files that Spotlight doesn't know

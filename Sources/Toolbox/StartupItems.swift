@@ -11,6 +11,7 @@ struct StartupItem: Identifiable, Hashable {
     var app: URL?              // the app it belongs to, when that can be told
     var missing: Bool          // the program it should start is gone
     var on: Bool
+    var automatic = true       // starts by itself, rather than on a schedule or when something asks for it
     var id: URL { file }
 
     var name: String { app.map { $0.deletingPathExtension().lastPathComponent } ?? StartupScanner.guessName(label) }
@@ -51,7 +52,12 @@ enum StartupScanner {
         let bundled = d["BundleProgram"] != nil
         let missing = !bundled && program.map { $0.hasPrefix("/") && !FileManager.default.fileExists(atPath: $0) } ?? false
         return StartupItem(label: label, file: file, kind: kind, program: program, app: app(program: program, plist: d), missing: missing,
-                           on: !off.contains(label) && d["Disabled"] as? Bool != true)
+                           on: !off.contains(label) && d["Disabled"] as? Bool != true, automatic: startsByItself(d))
+    }
+
+    /// KeepAlive can also be a list of conditions; then macOS starts it whenever they hold.
+    static func startsByItself(_ d: [String: Any]) -> Bool {
+        d["RunAtLoad"] as? Bool == true || d["KeepAlive"] as? Bool == true || d["KeepAlive"] is [String: Any]
     }
 
     private static func app(program: String?, plist: [String: Any]) -> URL? {
@@ -153,7 +159,7 @@ struct StartupView: View {
                         .frame(width: 26, height: 26)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.c)
-                            Text(item.label).font(.system(size: 11)).foregroundStyle(Ink.o(0.5)).lineLimit(1).truncationMode(.middle)
+                            Text(item.automatic || item.missing ? item.label : "Only runs when needed · " + item.label).font(.system(size: 11)).foregroundStyle(Ink.o(0.5)).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
                         if model.busy.contains(item.id) { ProgressView().controlSize(.small) }

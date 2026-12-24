@@ -97,7 +97,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 | **Cleaner** | See below |
 | **Tidy Folders** | Sorts loose files into Images, Documents, Audio & Video, Installers & Archives and Other. You see the plan first. Folders, new files and unfinished downloads stay put, nothing is overwritten, and you can undo it later |
 | **Converter** | Images to JPEG, PNG or HEIC, with a size limit; smaller PDFs; videos to MP4. The original stays, and location and camera details are left out |
-| **Startup Items** | Every helper that starts at login or with your Mac, and which ones belong to apps that are gone. Switching one off is remembered by macOS and can be undone. Ones for the whole Mac need your password |
+| **Startup Items** | Every helper that starts at login or with your Mac, and which ones belong to apps that are gone. It marks those that only run when needed. Switching one off is remembered by macOS and can be undone. Ones for the whole Mac need your password |
 | **Disks** | Eject one or all, and see what's using a disk that won't eject |
 | **Quick Fixes** | Restart Finder, the Dock or the menu bar; flush DNS; fix lost sound; rebuild Spotlight; hidden Finder, Dock and screenshot settings |
 | **System Pulse** | CPU, memory and network with the busiest processes |
@@ -110,7 +110,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 
 Five tabs, each showing what it found. Tick several rows, or a whole list with **Select All**, and remove them together from the bar at the bottom. It starts pinned to the sidebar.
 
-**Remove apps** lists your apps with their size. Sort them by size, or by when you last opened them. Pick one and it finds the app's settings, caches and helpers by its exact ID and shows them all before anything moves. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
+**Remove apps** lists your apps with their size. Sort them by size, or by when you last opened them. Pick one and it finds the settings, caches and helpers stored under the app's own ID or name, and shows them all before anything moves. It also knows where the main browsers and editors based on VS Code keep profiles and extensions; those start unticked. A few apps keep files in other places too. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
 
 **Leftovers** has these lists:
 

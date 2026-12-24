@@ -16,7 +16,7 @@ struct OpenWindowBridge: View { var body: some View { EmptyView() } }
 
 @main
 struct Tests {
-    @MainActor static func main() {
+    @MainActor static func main() async {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Europe/Brussels")!
         func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 0, _ min: Int = 0) -> Date {
@@ -122,10 +122,35 @@ struct Tests {
         try? FileManager.default.removeItem(at: shelf)
 
         print("Cleaner")
+        check(AppCopies.split([(20, 1)], headless: [20]) == (nil, [20]) && AppCopies.split([(20, 1), (10, 1)], headless: [20]) == (10, [20]), "a windowless copy is never yours, even once its script is gone")
+        let args = Array("/A/Chrome\0\0\0/A/Chrome\0--headless=new\0--port=0\0X=--headless\0".utf8)
+        check(AppCopies.headless(args[...], count: 3) && !AppCopies.headless(args[...], count: 1), "a windowless copy is told by its arguments, not its environment")
+        check(UninstallerModel.owns("com.acme.app.plist", "com.acme.app") && UninstallerModel.owns("TEAM.com.acme.app", "com.acme.app") && !UninstallerModel.owns("com.acme.app-ide.plist", "com.acme.app") && !UninstallerModel.owns("com.acme.appUpdater.plist", "com.acme.app"), "removing an app leaves apps with a similar ID alone")
+        check(!UninstallerModel.owns("com.acme.app.beta.plist", "com.acme.app", others: ["com.acme.app.beta"]) && UninstallerModel.owns("com.acme.app.beta.plist", "com.acme.app"), "an installed beta keeps its settings")
+        check(!StorageModel.offersCache("com.apple.Safari", running: []) && !StorageModel.offersCache("com.acme.app.ShipIt", running: ["com.Acme.app"]) && StorageModel.offersCache("com.acme.app", running: ["com.other.app"]) && StorageModel.offersCache("pip", running: ["com.other.app"]), "caches of open apps and macOS aren't offered")
+        let shelf2 = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-caches-\(UUID().uuidString)")
+        for f in ["com.acme.app", "com.open.app", "com.apple.x", "pip"] { try? FileManager.default.createDirectory(at: shelf2.appendingPathComponent(f), withIntermediateDirectories: true) }
+        var cacheFolder = StorageFolder(name: "c", path: shelf2.path, symbol: "", hint: "", clearable: true, mixed: true)
+        let offered = await StorageModel.shared.contents(of: cacheFolder, running: ["com.open.app"])
+        check(Set(offered.map(\.url.lastPathComponent)) == ["com.acme.app", "pip"] && !offered.contains(where: \.checked), "clearing app caches starts with nothing ticked")
+        cacheFolder.mixed = false
+        check(await StorageModel.shared.contents(of: cacheFolder, running: []).allSatisfy(\.checked), "a folder that's rebuilt as a whole starts ticked")
+        check(StorageModel.shared.folders.filter(\.mixed).map(\.path) == ["~/Library/Caches"], "Library/Caches is treated as mixed")
+        try? FileManager.default.removeItem(at: shelf2)
+        let den = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-editor-\(UUID().uuidString)")
+        let edApp = InstalledApp(url: den.appendingPathComponent("Ed.app"), name: "Ed", bundleID: "com.acme.ed")
+        for f in ["Ed.app/Contents/Resources/app", "Library/Application Support/EdCode", ".ed", "Library/Application Support/Google/Chrome"] { try? FileManager.default.createDirectory(at: den.appendingPathComponent(f), withIntermediateDirectories: true) }
+        func product(_ j: String) { try? Data(j.utf8).write(to: den.appendingPathComponent("Ed.app/Contents/Resources/app/product.json")) }
+        product("{\"nameShort\": \"EdCode\", \"dataFolderName\": \".ed\"}")
+        check(UninstallerModel.ownPlaces(edApp, home: den).data.map(\.lastPathComponent) == ["EdCode", ".ed"], "an editor's settings and extensions are found")
+        product("{\"nameShort\": \"../..\", \"dataFolderName\": \"..\"}")
+        check(UninstallerModel.ownPlaces(edApp, home: den).data.isEmpty, "a name that points elsewhere is ignored")
+        check(UninstallerModel.ownPlaces(InstalledApp(url: edApp.url, name: "Google Chrome", bundleID: "com.google.Chrome"), home: den).data.map(\.lastPathComponent) == ["Chrome"], "a browser's profiles are found")
+        try? FileManager.default.removeItem(at: den)
         let picks = CleanRequest.picked([TrashCandidate(url: lib("a"), size: 1, checked: false), TrashCandidate(url: lib("b"), size: 2)])
         check(picks?.items.map(\.size) == [2, 1] && picks?.items.allSatisfy(\.checked) == true && CleanRequest.picked([]) == nil, "what you pick arrives ticked, largest first")
-        check(MemoryModel.split([(10, 1)]) == (10, []) && MemoryModel.split([(10, 500)]) == (10, []), "one copy of an app is the app")
-        check(MemoryModel.split([(20, 500), (10, 1), (21, 500)]) == (10, [20, 21]) && MemoryModel.split([(20, 500), (21, 500)]) == (nil, [20, 21]), "copies started by a script are told apart from yours")
+        check(AppCopies.split([(10, 1)]) == (10, []) && AppCopies.split([(10, 500)]) == (10, []), "one copy of an app is the app")
+        check(AppCopies.split([(20, 500), (10, 1), (21, 500)]) == (10, [20, 21]) && AppCopies.split([(20, 500), (21, 500)]) == (nil, [20, 21]), "copies started by a script are told apart from yours")
         check(["Figma.dmg", "Figma-1.2-arm64.dmg", "figma (1).dmg", "Install Figma.pkg", "FigmaInstaller.dmg", "Figma_v3.zip"].allSatisfy { Installers.matches($0, "Figma") }, "an installer is matched to its app")
         check(Installers.matches("googlechrome.dmg", "Google Chrome") && Installers.matches("zoomusInstallerFull.pkg", "zoom.us"), "whatever the spacing")
         check(!Installers.matches("CodeRunner.dmg", "Code") && !Installers.matches("Figments.dmg", "Figma") && !Installers.matches("Notes from the vet.pkg", "Notes") && !Installers.matches("Go.dmg", "Go"), "part of another name isn't a match")
@@ -306,6 +331,9 @@ struct Tests {
         let agent = logs.appendingPathComponent("a.plist")
         try? PropertyListSerialization.data(fromPropertyList: ["Label": "com.gone.helper", "ProgramArguments": ["/Applications/Gone.app/x"]], format: .xml, options: 0).write(to: agent)
         check(StartupScanner.read(agent, .mine, off: [])?.missing == true && StartupScanner.read(agent, .mine, off: ["com.gone.helper"])?.on == false, "a helper whose program is gone is spotted")
+
+        check(StartupScanner.startsByItself(["RunAtLoad": true]) && StartupScanner.startsByItself(["KeepAlive": ["SuccessfulExit": false]]) && !StartupScanner.startsByItself(["StartInterval": 3600]) && !StartupScanner.startsByItself(["RunAtLoad": false, "MachServices": ["a": true]]), "only helpers that start by themselves count as startup items")
+        check(HealthChecks.memory(available: 34, pressure: .high).level == .fair && HealthChecks.memory(available: 12, pressure: .normal).level == .good && HealthChecks.memory(available: 12, pressure: .critical).level == .poor, "memory health follows what macOS reports")
 
         print("Tidy")
         check(Tidy.kind("HEIC") == .images && Tidy.kind("pdf") == .documents && Tidy.kind("dmg") == .installers && Tidy.kind("mov") == .media && Tidy.kind("zzz") == .other && Tidy.kind("docx") == .documents, "files are sorted by kind")
