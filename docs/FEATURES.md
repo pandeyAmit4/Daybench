@@ -84,7 +84,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 
 | Tool | Details |
 |---|---|
-| **Keep Awake** | 15 minutes to 8 hours, until midnight, or until you turn it off. Can let the screen turn off |
+| **Keep Awake** | 15 minutes to 8 hours, until midnight, or until you turn it off. Can let the screen turn off. A small mug on the menu bar icon shows it's on |
 | **Windows** | Halves, thirds, quarters, full, centered, next display, and put it back. Press left, right or center again to step through a half, two thirds and a third. Off until you turn it on. Needs Accessibility |
 | **Sound** | Switch output and input, set the volume, and keep your chosen microphone when headphones connect |
 | **Keyboard & Mouse** | ⌘Q has to be pressed twice, and the mouse wheel can scroll the other way from the trackpad. Both are off at first. The Magic Mouse counts as a trackpad. Needs Accessibility |
@@ -94,7 +94,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 | **Text Grab** | From a selected area, a copied screenshot or an image file. Uses Apple's Vision on your Mac |
 | **Color Picker** | HEX, RGB, HSL, SwiftUI and Tailwind |
 | **Storage** | Space by folder, large files, old downloads |
-| **Uninstaller** | See below |
+| **Cleaner** | See below |
 | **Tidy Folders** | Sorts loose files into Images, Documents, Audio & Video, Installers & Archives and Other. You see the plan first. Folders, new files and unfinished downloads stay put, nothing is overwritten, and you can undo it later |
 | **Converter** | Images to JPEG, PNG or HEIC, with a size limit; smaller PDFs; videos to MP4. The original stays, and location and camera details are left out |
 | **Startup Items** | Every helper that starts at login or with your Mac, and which ones belong to apps that are gone. Switching one off is remembered by macOS and can be undone. Ones for the whole Mac need your password |
@@ -106,21 +106,40 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 | **Timesheets** | See below |
 | **Health Check** | See below |
 
-### Uninstaller
+### Cleaner
 
-**Remove an app** finds the app's settings, caches and helpers by its exact ID and shows them all before anything moves. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
+Five tabs, each showing what it found. Tick several rows, or a whole list with **Select All**, and remove them together from the bar at the bottom. It starts pinned to the sidebar.
 
-**Leftovers & caches** has two lists:
+**Remove apps** lists your apps with their size. Sort them by size, or by when you last opened them. Pick one and it finds the app's settings, caches and helpers by its exact ID and shows them all before anything moves. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
+
+**Leftovers** has these lists:
 
 - *Left behind by apps you've removed:* files named after an app Daybench can't find.
+- *Possibly still in use:* files from the maker of an app you still have. Makers share data between their apps, so these are only shown, never removed.
 - *Caches of installed apps:* over 20 MB, for apps that aren't running.
 
 It's cautious by design:
 
 - Only files named with an app's ID (`com.maker.app`) are considered, so some leftovers with plain names won't be found.
 - Apple's files are never listed, nor is a background job whose program still exists.
-- Files from the same maker as an installed app start unticked, because apps often share them.
+- It looks inside every app for extensions and services at any depth, since those keep data under names of their own.
+- A lone settings file isn't listed. It takes no space, and may belong to a command-line tool.
 - Everything goes to the Trash.
+
+**Old downloads** has two lists:
+
+- *Installers:* disk images, packages and zipped apps in Downloads and on the Desktop. **Select Suggested** ticks one if its app is installed and newer than the download, or if it's a package or zipped app over a month old. An unknown disk image is never suggested, because it could hold your own files.
+- *Downloads you never open:* anything else in Downloads not opened for 90 days.
+
+**Large files** has three:
+
+- *Large files:* everything in your home folder over the size you pick. Your Library, and files inside photo, music and video libraries and virtual machines, are left out.
+- *AI models from Hugging Face:* each model and dataset in `~/.cache/huggingface`, with its size and last known use. macOS doesn't record every use, so the date can be too early. Models can share files; one that another model uses stays. Files left by models that are already gone are listed too.
+- *Hidden folders:* other folders over 250 MB that Finder doesn't show, such as downloaded packages. Only folders in `~/.cache` and `~/.npm` can be removed here, because tools can download them again. **Select All** skips caches Daybench doesn't recognize, so look inside those first. The rest can hold settings or history.
+
+**Memory** shows memory pressure and the apps using the most, each with its helpers. Quit one from the list, or right-click for Force Quit. If a script has started hidden copies of an app, it says so and can quit those too. With hidden copies around, clicking the app's icon may do nothing. It doesn't "free" memory in other ways, because macOS already does that itself.
+
+Moving something to the Trash frees space only once you empty it. Without Full Disk Access, the downloads and large files tabs start looking when you open them.
 
 ### Timesheets
 

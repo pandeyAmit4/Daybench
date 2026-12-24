@@ -146,18 +146,29 @@ struct MenuBarLabel: View {
     @AppStorage("menubar.showTime") private var showTime = true
 
     var body: some View {
+        // Reading only isOn: the countdown ticks every second, and the icon needn't be drawn again for it.
+        let awake = KeepAwake.shared.isOn
         HStack(spacing: 4) {
             if let s = ToolsStore.shared.session {
-                Image(systemName: "scope")
+                icon("scope", awake)
                 Text(Fmt.duration(max(0, s.end.timeIntervalSince(ToolsStore.shared.now))))
             } else if showTime && TokenStore.shared.burn.active {
-                Image(systemName: "flame.fill")
+                icon("flame.fill", awake)
                 Text("\(Fmt.tokens(Int(TokenStore.shared.burn.perMinute)))/m")
             } else {
-                Image(systemName: "circle.dotted.circle")
+                icon("circle.dotted.circle", awake)
                 if showTime && store.today.total > 0 { Text(Fmt.duration(store.today.total)) }
             }
         }
         .background(OpenWindowBridge())
+    }
+
+    /// A small mug in the corner says Keep Awake is on.
+    @ViewBuilder private func icon(_ symbol: String, _ awake: Bool) -> some View {
+        if awake, let image = AwakeBadge.image(symbol) {
+            Image(nsImage: image).accessibilityLabel("Daybench, keeping your Mac awake")
+        } else {
+            Image(systemName: symbol)
+        }
     }
 }

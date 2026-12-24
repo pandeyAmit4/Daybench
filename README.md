@@ -37,7 +37,8 @@ No account, no ads, no telemetry. What you do stays on your Mac.
 | You copied something, then copied over it | [Brings it back](#get-back-anything-you-copied) and pastes it where you're typing |
 | The text you need is in a picture or a video call | **Text Grab** copies it straight off the screen |
 | "Your disk is almost full" | **Storage** shows what's taking the space |
-| You deleted an app, but not its leftovers | **Uninstaller** finds what it left behind |
+| You deleted an app, but not its leftovers | **Cleaner** finds what it left behind, and old installers too |
+| Your Mac is slow and you don't know why | **Cleaner** lists the apps using the most memory |
 | "The disk wasn't ejected" | **Disks** names the app that's holding on to it |
 | Your Mac falls asleep in the middle of a download | **Keep Awake**, for an hour or until you say so |
 | Headphones connect and your good mic is gone | **Sound** keeps the microphone you chose |
@@ -139,7 +140,7 @@ Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ig
 | **Keyboard & Mouse** | Asks for ⌘Q twice, and flips the mouse wheel but not the trackpad |
 | **World Clock** | Compares times across cities, and shows good moments to call |
 | **Storage** | Shows what's filling the disk and clears it through a review sheet |
-| **Uninstaller** | Removes an app with its files, and finds what already-removed apps left behind |
+| **Cleaner** | Removes apps with their files, and finds leftovers, old installers, large files, forgotten AI models and what's using your memory |
 | **Tidy Folders** | Sorts loose files in Downloads or on the Desktop. Shows the plan first, and can undo it |
 | **Disks** | Ejects drives, and names the app that's blocking an eject |
 | **Converter** | Turns HEIC into JPEG, shrinks images, PDFs and videos, and leaves out location data |
@@ -229,7 +230,7 @@ You can change or turn off every shortcut that works from any app. The others wo
 
 **Are the token numbers what I'll be billed?** No. They're counts from each tool's own logs, and the cost is what those tokens would cost at public API prices. If you pay for a plan, treat it as a measure of use, not a bill.
 
-**Can I trust the uninstaller?** It shows every file before it moves anything, and items go to the Trash so you can put them back.
+**Can I trust the Cleaner?** It shows every file before it moves anything, and items go to the Trash so you can put them back.
 
 ## Learn more
 

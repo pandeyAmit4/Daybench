@@ -158,21 +158,28 @@ final class StackStore {
     }
 
     nonisolated static func footprints(_ bundles: [(String, String)]) -> [String: UInt64] {
+        var out: [String: UInt64] = [:]
+        for p in processes() {
+            if let match = bundles.first(where: { p.path.hasPrefix($0.1) }) { out[match.0, default: 0] += p.bytes }
+        }
+        return out
+    }
+
+    /// Every process we may look at, with its program and how much memory it really holds.
+    nonisolated static func processes() -> [(path: String, bytes: UInt64)] {
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard count > 0 else { return [:] }
-        var out: [String: UInt64] = [:]
+        guard count > 0 else { return [] }
+        var out: [(path: String, bytes: UInt64)] = []
         var pathBuf = [CChar](repeating: 0, count: 4096)
         for pid in pids.prefix(Int(count)) where pid > 0 {
             let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
             guard len > 0 else { continue }
-            let path = String(cString: pathBuf)
-            guard let match = bundles.first(where: { path.hasPrefix($0.1) }) else { continue }
             var info = rusage_info_current()
             let ok = withUnsafeMutablePointer(to: &info) { ptr in
                 ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, $0) }
             }
-            if ok == 0 { out[match.0, default: 0] += info.ri_phys_footprint }
+            if ok == 0 { out.append((String(cString: pathBuf), info.ri_phys_footprint)) }
         }
         return out
     }
@@ -285,7 +292,7 @@ final class StackStore {
         .sorted { $0.1 > $1.1 }
     }
 
-    static func bytes(_ b: UInt64) -> String {
+    nonisolated static func bytes(_ b: UInt64) -> String {
         let gb = Double(b) / 1_073_741_824
         return gb >= 1 ? String(format: "%.1f GB", gb) : String(format: "%.0f MB", Double(b) / 1_048_576)
     }

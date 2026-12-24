@@ -51,7 +51,8 @@ struct ToolInfo {
 enum ToolID: String, CaseIterable, Identifiable, Codable {
     case keepAwake, clipboard, textGrab, colorPicker
     case windows, sound, input, worldClock
-    case storage, uninstaller, tidy, disks, converter
+    case storage, tidy, disks, converter
+    case cleaner = "uninstaller"   // its first name, kept so pins from before still work
     case health, startup, battery, quickFixes
     case pulse, network, ports, timesheets
 
@@ -95,10 +96,10 @@ enum ToolID: String, CaseIterable, Identifiable, Codable {
             ToolInfo(name: "Storage", symbol: "internaldrive.fill", section: .files,
                      blurb: "See what's filling your disk and clear it safely.",
                      keywords: "disk space full large files cleanup system data") { AnyView(StorageView()) }
-        case .uninstaller:
-            ToolInfo(name: "Uninstaller", symbol: "trash.square.fill", section: .files,
-                     blurb: "Remove apps with everything they leave behind.",
-                     keywords: "remove delete app leftovers appcleaner orphan cache cleanup junk library", fillsWindow: true) { AnyView(UninstallerView()) }
+        case .cleaner:
+            ToolInfo(name: "Cleaner", symbol: "bubbles.and.sparkles.fill", section: .files,
+                     blurb: "Remove apps, leftovers, old installers and large files, and see what's using your memory.",
+                     keywords: "uninstaller uninstall remove delete app leftovers appcleaner orphan cache cleanup clean junk library installer dmg pkg large big files memory ram free", fillsWindow: true) { AnyView(CleanerView()) }
         case .tidy:
             ToolInfo(name: "Tidy Folders", symbol: "folder.fill.badge.gearshape", section: .files,
                      blurb: "Sort loose files in Downloads or on the Desktop, with undo.",
@@ -171,7 +172,7 @@ final class ToolboxStore {
     // Sample data has pins and recent tools of its own, so trying it out never touches yours.
     private var demo: Bool { UsageStore.shared.demo }
     private var demoRecents: [ToolID] = [.clipboard, .timesheets, .battery]
-    private var demoPins: [ToolID] = [.textGrab, .storage]
+    private var demoPins: [ToolID] = [.cleaner, .textGrab]
     private var savedRecents: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.recents") ?? []).compactMap(ToolID.init)
 
     private(set) var recents: [ToolID] {
@@ -194,7 +195,10 @@ final class ToolboxStore {
         get { demo ? demoPins : savedPins }
         set { if demo { demoPins = newValue } else { savedPins = newValue } }
     }
-    private var savedPins: [ToolID] = (UserDefaults.standard.stringArray(forKey: "toolbox.pinned") ?? []).compactMap(ToolID.init)
+    private var savedPins: [ToolID] = startingPins(UserDefaults.standard.stringArray(forKey: "toolbox.pinned"))
+
+    /// The Cleaner is pinned until someone changes their pins. An empty list means they took it off, so it stays off.
+    nonisolated static func startingPins(_ saved: [String]?) -> [ToolID] { saved.map { $0.compactMap(ToolID.init) } ?? [.cleaner] }
 
     func isPinned(_ t: ToolID) -> Bool { pinned.contains(t) }
 
@@ -599,6 +603,14 @@ enum Shell {
 }
 
 extension Fmt {
+    /// Memory is counted in 1024s, like Activity Monitor and Apple's own "16 GB".
+    static func memory(_ b: UInt64) -> String { memoryFormatter.string(fromByteCount: Int64(clamping: b)) }
+    private static let memoryFormatter: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .memory
+        f.allowsNonnumericFormatting = false
+        return f
+    }()
     private static let byteFormatter: ByteCountFormatter = {
         let f = ByteCountFormatter()
         f.countStyle = .file
@@ -620,7 +632,18 @@ struct TrashCandidate: Identifiable, Hashable {
     var size: Int64
     var note: String? = nil
     var checked = true
+    /// Shown instead of the file's name, when that says little.
+    var title: String? = nil
+    /// Files that are only of use together with this one. They move once it has.
+    var also: [URL] = []
     var id: URL { url }
+
+    /// Moves it to the Trash, and then what belongs to it. False if any of it stayed.
+    func trash() -> Bool {
+        let fm = FileManager.default
+        guard (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil else { return false }
+        return also.reduce(true) { ok, u in (try? fm.trashItem(at: u, resultingItemURL: nil)) != nil && ok }
+    }
 }
 
 /// Every tool that removes files goes through this sheet: the person sees exactly what will move, and it only ever goes to the Trash.
@@ -647,7 +670,7 @@ struct TrashReviewSheet: View {
                             Toggle("", isOn: $item.checked).labelsHidden().toggleStyle(.checkbox)
                             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().frame(width: 20, height: 20)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(item.url.lastPathComponent).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                                Text(item.title ?? item.url.lastPathComponent).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                                 Text(item.note ?? item.url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                                     .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             }
@@ -670,8 +693,7 @@ struct TrashReviewSheet: View {
                     var moved = 0
                     var failed: [String] = []
                     for c in chosen {
-                        do { try FileManager.default.trashItem(at: c.url, resultingItemURL: nil); moved += 1 }
-                        catch { failed.append(c.url.lastPathComponent) }
+                        if c.trash() { moved += 1 } else { failed.append(c.url.lastPathComponent) }
                     }
                     onDone(moved, failed)
                     dismiss()

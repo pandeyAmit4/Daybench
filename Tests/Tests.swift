@@ -111,6 +111,95 @@ struct Tests {
         check(LeftoverScanner.belongsToInstalled("com.acme.app.helper", ["com.acme.app"]), "a helper belongs to its installed app")
         check(!LeftoverScanner.belongsToInstalled("com.acme.gone", ["com.acme.app"]), "a removed app from the same maker doesn't")
 
+        func lib(_ p: String) -> URL { URL(fileURLWithPath: "/Users/a/Library/" + p) }
+        check(LeftoverScanner.onlySettings([lib("Preferences/org.acme.tool.plist")]) && !LeftoverScanner.onlySettings([lib("Preferences/com.acme.app.plist"), lib("Caches/com.acme.app")]), "a lone settings file isn't listed")
+        let shelf = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-apps-\(UUID().uuidString)")
+        let service = shelf.appendingPathComponent("Portal.app/Contents/XPCServices/Sign On.xpc/Contents")
+        try? FileManager.default.createDirectory(at: service, withIntermediateDirectories: true)
+        try? (["CFBundleIdentifier": "com.Acme.Broker"] as NSDictionary).write(to: service.appendingPathComponent("Info.plist"))
+        let nested = LeftoverScanner.nestedBundleIDs([shelf.path])
+        check(nested == ["com.acme.broker"] && LeftoverScanner.belongsToInstalled("com.acme.broker", nested), "a service deep inside an app keeps its data")
+        try? FileManager.default.removeItem(at: shelf)
+
+        print("Cleaner")
+        let picks = CleanRequest.picked([TrashCandidate(url: lib("a"), size: 1, checked: false), TrashCandidate(url: lib("b"), size: 2)])
+        check(picks?.items.map(\.size) == [2, 1] && picks?.items.allSatisfy(\.checked) == true && CleanRequest.picked([]) == nil, "what you pick arrives ticked, largest first")
+        check(MemoryModel.split([(10, 1)]) == (10, []) && MemoryModel.split([(10, 500)]) == (10, []), "one copy of an app is the app")
+        check(MemoryModel.split([(20, 500), (10, 1), (21, 500)]) == (10, [20, 21]) && MemoryModel.split([(20, 500), (21, 500)]) == (nil, [20, 21]), "copies started by a script are told apart from yours")
+        check(["Figma.dmg", "Figma-1.2-arm64.dmg", "figma (1).dmg", "Install Figma.pkg", "FigmaInstaller.dmg", "Figma_v3.zip"].allSatisfy { Installers.matches($0, "Figma") }, "an installer is matched to its app")
+        check(Installers.matches("googlechrome.dmg", "Google Chrome") && Installers.matches("zoomusInstallerFull.pkg", "zoom.us"), "whatever the spacing")
+        check(!Installers.matches("CodeRunner.dmg", "Code") && !Installers.matches("Figments.dmg", "Figma") && !Installers.matches("Notes from the vet.pkg", "Notes") && !Installers.matches("Go.dmg", "Go"), "part of another name isn't a match")
+        let today = at(2026, 12, 1), figma = [Installers.App(name: "Figma", changed: at(2026, 11, 20))]
+        func done(_ f: String, _ added: Date) -> Bool { Installers.judge(file: f, added: added, apps: figma, now: today).done }
+        check(done("Figma.dmg", at(2026, 11, 19)) && !done("Figma.dmg", at(2026, 11, 25)), "ticked once the app is newer than the download, not before")
+        check(done("Other.pkg", at(2026, 9, 1)) && !done("Other.pkg", at(2026, 11, 25)), "an unknown package is ticked after a month")
+        check(!done("Family archive.dmg", at(2020, 1, 1)), "an unknown disk image never is, since it could be your own")
+        let pile = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-pile-\(UUID().uuidString)")
+        let deep = pile.appendingPathComponent("Installers & Archives"), app = pile.appendingPathComponent("Thing.app/Contents")
+        for d in [deep, app] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        let bytes = Data((0..<900_000).map { _ in UInt8.random(in: 0...255) })
+        for f in ["Figma.dmg", "photo.jpg", "app.zip", "notes.zip", "small.zip"] { try? bytes.prefix(f == "small.zip" ? 9_000 : 900_000).write(to: pile.appendingPathComponent(f)) }
+        try? bytes.write(to: deep.appendingPathComponent("Old.pkg"))
+        try? bytes.write(to: app.appendingPathComponent("inside.dmg"))
+        let piled = Set(Installers.scan([pile], apps: figma, hasApp: { $0.lastPathComponent != "notes.zip" }).map(\.url.lastPathComponent))
+        check(piled == ["Figma.dmg", "app.zip", "Old.pkg"], "finds installers in subfolders and zipped apps, not other files or ones inside an app")
+        func zip(_ name: String, _ what: String) -> URL {
+            let u = pile.appendingPathComponent(name), p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/zip"); p.arguments = ["-qr", u.path, what]; p.currentDirectoryURL = pile
+            try? p.run(); p.waitUntilExit(); return u
+        }
+        try? Data("x".utf8).write(to: app.appendingPathComponent("Info.plist"))
+        check(Installers.zipHasApp(zip("a.zip", "Thing.app")) && !Installers.zipHasApp(zip("b.zip", "photo.jpg")) && !Installers.zipHasApp(pile.appendingPathComponent("notes.zip")), "a zip counts only with an app in it")
+        try? FileManager.default.removeItem(at: pile)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-home-\(UUID().uuidString)")
+        for f in ["Movies/trip.mov", "models/new.safetensors", "Pictures/Photos Library.photoslibrary/originals/x.mov", "VM.utm/disk.qcow2", ".cache/huggingface/blob", ".cache/uv/x", ".cache/mine/x", ".ssh/key", ".Trash/old", "Library/Caches/c", "web/node_modules/n", "small.txt"] {
+            let u = home.appendingPathComponent(f)
+            try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? bytes.prefix(f == "small.txt" ? 100 : 900_000).write(to: u)
+        }
+        let find = Process(), found2 = Pipe()
+        find.executableURL = URL(fileURLWithPath: "/usr/bin/find"); find.arguments = StorageModel.bigSearch(home.path, over: 500_000); find.standardOutput = found2
+        try? find.run()
+        let big2 = Set(String(decoding: found2.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\0").map { ($0 as NSString).lastPathComponent })
+        check(big2 == ["trip.mov", "new.safetensors"], "large files: any kind counts, but nothing inside a library, a virtual machine, Library or a hidden folder")
+        let secret = HiddenFolder.candidates(home)
+        check(Set(secret.map(\.url.lastPathComponent)) == ["uv", "mine", ".ssh"] && Set(secret.filter(\.removable).map(\.url.lastPathComponent)) == ["uv", "mine"], "hidden folders: only caches can be removed, and Hugging Face has its own list")
+        check(secret.filter(\.unknown).map(\.url.lastPathComponent) == ["mine"], "a cache Daybench doesn't know is marked, so Select All skips it")
+        try? FileManager.default.removeItem(at: home)
+
+        // Old and new ways Hugging Face lays out its cache: files in the model's folder, or links to a common one.
+        let hf = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-hf-\(UUID().uuidString)").resolvingSymlinksInPath(), hub = hf.appendingPathComponent("hub")
+        func put(_ p: String, _ n: Int = 100_000) { let u = hub.appendingPathComponent(p); try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? bytes.prefix(n).write(to: u) }
+        func link(_ p: String, _ to: String) { let u = hub.appendingPathComponent(p); try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try? FileManager.default.createSymbolicLink(atPath: u.path, withDestinationPath: to) }
+        func blob(_ c: String) -> String { "blobs/\(c)\(c)/" + String(repeating: c, count: 64) }
+        let (oneFile, bothFile, twoFile, looseFile) = (blob("a"), blob("b"), blob("c"), blob("d"))
+        for b in [oneFile, bothFile, twoFile, looseFile] { put(b, 400_000); put(b + ".refs", 90); put(b + ".lock", 1) }
+        put("blobs/.huggingface-shared-blobs", 2)
+        put("models--acme--old/blobs/w"); link("models--acme--old/snapshots/1/model.bin", "../../blobs/w")
+        link("models--acme--one/blobs/1", "../../" + oneFile); link("models--acme--one/blobs/2", "../../" + bothFile); link("models--acme--one/snapshots/1/model.bin", "../../blobs/1")
+        link("models--acme--two/blobs/2", "../../" + bothFile); link("models--acme--two/blobs/3", hub.path + "/" + twoFile)
+        put("datasets--acme--set/blobs/d"); put(".locks/x"); put("version.txt")
+        var cached = ModelCache.scan(hf)
+        func model(_ n: String) -> ModelCache.Item? { cached.first { $0.name == n } }
+        func goes(_ i: ModelCache.Item?) -> Set<String> { Set((i?.also ?? []).map { "blobs/" + $0.pathComponents.suffix(2).joined(separator: "/") }) }
+        check(Set(cached.map(\.name)) == ["acme/old", "acme/one", "acme/two", "acme/set"] && model("acme/set")?.kind == "Dataset", "each model and dataset is listed, and a file that just arrived isn't called unused")
+        check(goes(model("acme/one")) == [oneFile] && model("acme/one")?.sharedWith == ["acme/two"] && goes(model("acme/two")) == [twoFile] && goes(model("acme/old")) == [], "a file twoFile models use goes with neither")
+        check((model("acme/one")?.size ?? 0) >= 400_000 && (model("acme/one")?.size ?? 0) < 600_000, "its size is what removing it frees")
+        let late = ModelCache.scan(hf, now: Date().addingTimeInterval(3 * 86_400)).first { $0.name == "Files no model uses" }
+        check(late.map { $0.url.path.hasSuffix(looseFile) && $0.also.isEmpty } == true, "files nothing links to are offered after a day, never Hugging Face's own notes")
+        try? FileManager.default.removeItem(at: hub.appendingPathComponent("models--acme--two"))
+        cached = ModelCache.scan(hf)
+        check(goes(model("acme/one")) == [oneFile, bothFile], "once the other model is gone, the shared file goes too")
+        try? FileManager.default.removeItem(at: hf)
+        check(ModelCache.scan(hf).isEmpty, "no cache, no list")
+        let grouped = MemoryModel.group([("/Applications/A.app/Contents/MacOS/A", 200 << 20), ("/Applications/A.app/Contents/Frameworks/H.app/Contents/MacOS/H", 300 << 20), ("/Applications/AB.app/Contents/MacOS/AB", 90 << 20), ("/usr/bin/node", 200 << 20), ("/opt/node", 200 << 20), ("/usr/bin/tiny", 1 << 20)],
+                                        into: [MemoryUser(id: "/Applications/A.app/Contents/Frameworks/H.app", name: "H", bytes: 0), MemoryUser(id: "/Applications/A.app", name: "A", bytes: 0), MemoryUser(id: "/Applications/AB.app", name: "AB", bytes: 0)])
+        check(grouped.apps.map(\.name) == ["A", "AB"] && grouped.apps[0].bytes == 500 << 20, "an app's helpers count toward it, a similar name doesn't")
+        check(grouped.others.count == 1 && grouped.others[0].name == "node" && grouped.others[0].count == 2, "other programs are added up by name")
+        func pins(_ saved: [String]?) -> [ToolID] { ToolboxStore.startingPins(saved) }
+        check(pins(["storage", "uninstaller"]) == [.storage, .cleaner], "a pinned Uninstaller becomes the Cleaner")
+        check(pins(nil) == [.cleaner] && pins([]) == [] && pins(["storage"]) == [.storage], "the Cleaner starts pinned, and stays off once taken off")
+
         print("Prices and budget")
         func rec(_ model: String, _ i: Int, _ r: Int = 0, _ w: Int = 0, _ o: Int = 0, long: Int? = nil, fast: Bool? = nil) -> TokenRecord {
             TokenRecord(id: UUID().uuidString, h: .claudeCode, t: 0, model: model, project: nil, input: i, cacheRead: r, cacheWrite: w, output: o, cacheWriteLong: long, fast: fast)

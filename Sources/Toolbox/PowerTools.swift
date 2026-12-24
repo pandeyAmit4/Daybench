@@ -374,3 +374,29 @@ struct BatteryGauge: View {
         }
     }
 }
+
+/// The menu bar icon with a small mug cut into its corner. One image, because the menu bar shows only one.
+@MainActor
+enum AwakeBadge {
+    private static var made: [String: NSImage] = [:]
+
+    static func image(_ symbol: String) -> NSImage? {
+        if let done = made[symbol] { return done }
+        func draw(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight) -> NSImage? {
+            NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: weight))
+        }
+        guard let base = draw(symbol, 14, .regular), let mug = draw("mug.fill", 8, .bold) else { return nil }
+        let size = NSSize(width: base.size.width + 5, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            base.draw(at: NSPoint(x: 0, y: (size.height - base.size.height) / 2 + 1), from: .zero, operation: .sourceOver, fraction: 1)
+            let corner = NSRect(x: size.width - mug.size.width, y: 0, width: mug.size.width, height: mug.size.height)
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(roundedRect: corner.insetBy(dx: -1.5, dy: -1.2), xRadius: 3, yRadius: 3).fill()
+            mug.draw(in: corner, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        image.isTemplate = true   // macOS colors it for a light or dark menu bar
+        made[symbol] = image
+        return image
+    }
+}

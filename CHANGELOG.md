@@ -2,10 +2,21 @@
 
 ## Unreleased
 
+**New**
+- **Cleaner** replaces the Uninstaller, with five large tabs: remove apps, leftovers, old downloads, large files and memory. It starts pinned to the sidebar
+- It finds installers you no longer need, hidden folders that have grown large (AI models, package caches), and the apps using the most memory, with a Quit button. It also shows when a script has left hidden copies of an app running
+- Tick several items in any Cleaner list, or all of them, and remove them together
+- AI models that Python tools downloaded from Hugging Face are listed one by one, so you can remove the old ones and keep the rest
+- The app list shows each app's size, and can be sorted by size or by when you last opened it
+- A small mug on the menu bar icon shows that Keep Awake is on
+
 **Better**
 - Reminder cards are real Liquid Glass, or solid if you chose Solid surfaces, with clearer buttons. The ring around the picture shows how long the card stays
 
 **Fixed**
+- Leftovers listed some files that installed apps still use, such as Microsoft's sign-in service and Adobe's updater. It now looks inside every app, and only shows files whose maker still has an app on your Mac
+- Old downloads could include files you had opened recently, because macOS doesn't always update the date it relied on
+- Large files, here and in Storage, missed AI models and other files that Spotlight doesn't know
 - The Wellness page kept redrawing while it was open, which used far more processor time than it should. A stretch you point at now moves for 8 seconds, not for as long as the pointer is there
 
 ## 1.1 (2026-12-22)

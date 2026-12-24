@@ -5,13 +5,13 @@ import AppKit
 
 /// Data left in ~/Library by apps that are no longer installed, and caches of installed apps.
 /// Conservative on purpose: only folders and files named by an app's bundle ID (com.vendor.app) are
-/// considered, Apple's own are never touched, and anything that belongs to an installed app or one of its
-/// helpers stays. Everything goes to the Trash through the review sheet.
+/// considered, Apple's own are never touched, and anything that belongs to an installed app, one of its helpers
+/// or another app from the same maker stays. Everything goes to the Trash through the review sheet.
 struct LeftoverGroup: Identifiable, Hashable {
     var id: String            // the bundle ID
     var name: String          // best guess at the app's name
     var items: [TrashCandidate]
-    /// An installed app from the same maker; its updater or shared data may still need this, so it starts unticked.
+    /// You still have an app from the same maker. Makers share data between apps under names of their own, so these are only shown.
     var sameMaker: String? = nil
     var size: Int64 { items.reduce(0) { $0 + $1.size } }
 }
@@ -19,6 +19,7 @@ struct LeftoverGroup: Identifiable, Hashable {
 @MainActor @Observable
 final class LeftoversModel {
     private(set) var orphans: [LeftoverGroup] = []
+    private(set) var unsure: [LeftoverGroup] = []
     private(set) var caches: [LeftoverGroup] = []
     private(set) var scanning = false
     private(set) var scanned = false
@@ -27,9 +28,11 @@ final class LeftoversModel {
     var cacheTotal: Int64 { caches.reduce(0) { $0 + $1.size } }
 
     func scan() async {
+        guard !scanning else { return }
         scanning = true
         let result = await Task.detached(priority: .userInitiated) { LeftoverScanner.run() }.value
-        orphans = result.0
+        orphans = result.0.filter { $0.sameMaker == nil }
+        unsure = result.0.filter { $0.sameMaker != nil }
         caches = result.1
         scanning = false
         scanned = true
@@ -66,7 +69,7 @@ enum LeftoverScanner {
             }
         }
 
-        orphanItems = orphanItems.filter { !inUse.contains(productKey($0.key)) }
+        orphanItems = orphanItems.filter { !inUse.contains(productKey($0.key)) && !onlySettings($0.value) }
 
         let makers = Set(installed.map { $0.split(separator: ".").prefix(2).joined(separator: ".") })
         func groups(_ map: [String: [URL]], minSize: Int64, flagMakers: Bool) -> [LeftoverGroup] {
@@ -85,6 +88,9 @@ enum LeftoverScanner {
         }
         return (groups(orphanItems, minSize: 1, flagMakers: true), groups(cacheItems, minSize: 20 * 1_048_576, flagMakers: false))
     }
+
+    /// A lone settings file takes no space, and is often from a command-line tool or part of macOS that has no app to find.
+    static func onlySettings(_ urls: [URL]) -> Bool { urls.allSatisfy { $0.deletingLastPathComponent().lastPathComponent == "Preferences" } }
 
     /// com.vendor.product.helper → com.vendor.product
     static func productKey(_ id: String) -> String { id.split(separator: ".").prefix(3).joined(separator: ".") }
@@ -111,7 +117,7 @@ enum LeftoverScanner {
               ["com", "org", "net", "io", "app", "dev", "co", "me", "us", "de", "uk", "info", "tv", "so", "ai"].contains(tld) else { return nil }
         let id = parts.joined(separator: ".").lowercased()
         // Never Apple's, and never Daybench's own.
-        if id.hasPrefix("com.apple.") || id.hasPrefix("app.daybench.") || id.hasPrefix("app.orbit.") { return nil }
+        if id.hasPrefix("com.apple.") || id.hasPrefix("org.cups.") || id.hasPrefix("app.daybench.") || id.hasPrefix("app.orbit.") { return nil }
         return id
     }
 
@@ -146,8 +152,37 @@ enum LeftoverScanner {
                 }
             }
         }
+        ids.formUnion(nestedBundleIDs())
         for app in NSWorkspace.shared.runningApplications { if let id = app.bundleIdentifier { ids.insert(id.lowercased()) } }
         return ids
+    }
+
+    /// Apps, extensions and services at any depth. Some sit far inside another app, such as the sign-in service in
+    /// Microsoft's Company Portal, and keep their data under an ID of their own.
+    static func nestedBundleIDs(_ roots: [String] = ["/Applications", NSHomeDirectory() + "/Applications", "/Library", NSHomeDirectory() + "/Library/Application Support",
+                                                     NSHomeDirectory() + "/Library/Google", "/opt/homebrew/Cellar", "/opt/homebrew/Caskroom", "/usr/local"]) -> Set<String> {
+        let kinds = ["app", "appex", "xpc", "systemextension", "prefPane", "saver", "qlgenerator", "component", "plugin"].flatMap { ["-o", "-name", "*." + $0] }.dropFirst()
+        // Folders that are large and never hold an app.
+        let skipped = ["-path", "/Library/Developer"] + ["node_modules", "*.lproj", "Headers", "_CodeSignature"].flatMap { ["-o", "-name", $0] }
+        let places = roots.filter { FileManager.default.fileExists(atPath: $0) }
+        nonisolated(unsafe) var found = [Set<String>](repeating: [], count: places.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: places.count) { i in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/find")
+            p.arguments = [places[i], "("] + skipped + [")", "-prune", "-o", "-type", "d", "("] + kinds + [")", "-print0"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return }
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            let ids = Set(out.split(separator: "\0").compactMap {
+                (NSDictionary(contentsOfFile: $0 + "/Contents/Info.plist")?["CFBundleIdentifier"] as? String)?.lowercased()
+            })
+            lock.withLock { found[i] = ids }
+        }
+        return found.reduce(into: Set()) { $0.formUnion($1) }
     }
 
     /// Kept when any installed app's ID and this one share the first three parts (com.vendor.product),
@@ -174,10 +209,12 @@ enum LeftoverScanner {
 // MARK: - View
 
 struct LeftoversView: View {
-    @State private var model = LeftoversModel()
+    @State private var model = CleanerStore.shared.leftovers
     @State private var review: (String, [TrashCandidate])?
+    @State private var picks: Set<String> = []
 
     var body: some View {
+        let picked = (model.orphans.map { ("left " + $0.id, $0) } + model.caches.map { ("cache " + $0.id, $0) }).filter { picks.contains($0.0) }.map(\.1)
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 28) {
@@ -193,21 +230,32 @@ struct LeftoversView: View {
 
                 section(title: "Left behind by apps you've removed",
                         blurb: "Settings, data and caches named after an app Daybench can't find on this Mac. This can include documents saved inside an app, so look before you remove. Apple's own files are never listed.",
-                        groups: model.orphans, empty: "Nothing left behind. Nice and tidy.")
+                        kind: "left", groups: model.orphans, empty: "Nothing left behind. Nice and tidy.")
+
+                if !model.unsure.isEmpty {
+                    section(title: "Possibly still in use",
+                            blurb: "Daybench can't find an app with these exact names, but you still have another app from the same maker, and it may need them. So they can't be removed here.",
+                            kind: "unsure", groups: model.unsure, empty: "", removable: false)
+                }
 
                 section(title: "Caches of installed apps",
                         blurb: "Apps rebuild these when needed, so clearing them is safe, though the app may be slower the first time. Apps that are running are skipped.",
-                        groups: model.caches, empty: "No caches over 20 MB.")
+                        kind: "cache", groups: model.caches, empty: "No caches over 20 MB.")
             }
             .padding(.bottom, 2)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PickBar(count: picked.count, size: picked.reduce(0) { $0 + $1.size }, clear: { picks = [] }) {
+                review = ("Remove \(picked.count) item\(picked.count == 1 ? "" : "s")", picked.flatMap(\.items))
+            }
+        }
         .scrollBounceBehavior(.basedOnSize)
-        .task { if !model.scanned { await model.scan() } }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
             if let review {
                 TrashReviewSheet(title: review.0,
                                  detail: "Everything here goes to the Trash, so you can put it back. Untick anything you want to keep.",
                                  items: review.1) { moved, failed in
+                    picks = []
                     Toast.shared.show(failed.isEmpty ? "Moved \(moved) items to the Trash" : "Moved \(moved); \(failed.count) couldn't be moved")
                     Task { await model.scan() }
                 }
@@ -215,12 +263,10 @@ struct LeftoversView: View {
         }
     }
 
-    private func section(title: String, blurb: String, groups: [LeftoverGroup], empty: String) -> some View {
+    private func section(title: String, blurb: String, kind: String, groups: [LeftoverGroup], empty: String, removable: Bool = true) -> some View {
         ToolCard(title, symbol: "shippingbox", accessory: {
             HStack(spacing: 10) {
-                if !groups.isEmpty {
-                    Button("Review All…") { review = (title, groups.flatMap(\.items)) }.accentButton(compact: true)
-                }
+                if removable { PickAll(ids: groups.map { "\(kind) \($0.id)" }, picks: $picks) }
             }
         }) {
             Text(blurb).font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5)).fixedSize(horizontal: false, vertical: true)
@@ -232,25 +278,20 @@ struct LeftoversView: View {
             VStack(spacing: 4) {
                 ForEach(groups) { g in
                     HStack(spacing: 12) {
+                        if removable { PickBox(id: "\(kind) \(g.id)", name: g.name, picks: $picks) }
                         Image(systemName: "app.dashed").font(.system(size: 16)).foregroundStyle(Ink.o(0.45)).frame(width: 26)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(g.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                             Text("\(g.id) · \(g.items.count) item\(g.items.count == 1 ? "" : "s")")
                                 .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.o(0.45)).lineLimit(1)
-                            if let maker = g.sameMaker {
-                                Label("Same maker (\(maker)) as an app you still have. It may still use this, so it's unticked.", systemImage: "exclamationmark.triangle")
-                                    .font(.system(size: 10.5)).foregroundStyle(Category.social.color)
-                            }
                         }
                         Spacer()
                         Text(Fmt.bytes(g.size)).font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.o(0.7))
                         Button { NSWorkspace.shared.activateFileViewerSelecting(g.items.map(\.url)) } label: { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
-                        Button("Remove…") {
-                    // Opening one group on purpose: tick its items.
-                    review = ("Remove \(g.name)", g.items.map { var c = $0; c.checked = true; return c })
-                }
-                .softButton(compact: true)
+                        if removable {
+                            Button("Remove…") { review = ("Remove \(g.name)", g.items) }.softButton(compact: true)
+                        }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.035)))

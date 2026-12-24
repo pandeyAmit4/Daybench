@@ -50,6 +50,7 @@ final class StorageModel {
     var bigFiles: [TrashCandidate] = []
     var bigThreshold: Int64 = 500_000_000
     var findingBig = false
+    private(set) var bigSearched = false
     var oldDownloads: [TrashCandidate] = []
 
     func scan() {
@@ -76,30 +77,76 @@ final class StorageModel {
         }
     }
 
+    /// Walks the home folder rather than asking Spotlight, which leaves out hidden folders and kinds of files it doesn't
+    /// know, such as AI models. Takes a few seconds.
     func findBig() {
         findingBig = true
         let threshold = bigThreshold
         Task {
-            let out = await Shell.run("/usr/bin/mdfind", ["-onlyin", NSHomeDirectory(), "kMDItemFSSize > \(threshold)"]).out
-            let urls = out.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
-            let list: [TrashCandidate] = await withCheckedContinuation { c in
-                DispatchQueue.global(qos: .utility).async {
-                    var r: [TrashCandidate] = []
-                    for u in urls where !u.path.contains("/Library/") && !u.path.contains(".app/") {
-                        let size = Int64((try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-                        if size >= threshold { r.append(TrashCandidate(url: u, size: size, checked: false)) }
-                    }
-                    c.resume(returning: r.sorted { $0.size > $1.size })
+            let out = await Shell.run("/usr/bin/find", Self.bigSearch(NSHomeDirectory(), over: threshold)).out
+            let list = await Task.detached(priority: .utility) {
+                out.split(separator: "\0").compactMap { p -> TrashCandidate? in
+                    let u = URL(fileURLWithPath: String(p))
+                    // What it takes on this disk: a file that's only in iCloud takes nothing.
+                    let size = Int64((try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+                    return size >= threshold ? TrashCandidate(url: u, size: size, checked: false) : nil
                 }
-            }
+                .sorted { $0.size > $1.size }
+            }.value
+            guard threshold == bigThreshold else { return }   // another size was picked meanwhile
             bigFiles = Array(list.prefix(60))
             findingBig = false
+            bigSearched = true
+        }
+    }
+
+    /// Folders that look like one item in Finder. Taking a file out of one breaks it.
+    nonisolated static let packages = ["app", "bundle", "framework", "photoslibrary", "photolibrary", "migratedphotolibrary", "aplibrary", "musiclibrary", "tvlibrary",
+                                       "fcpbundle", "imovielibrary", "theater", "logicx", "band", "sparsebundle", "backupbundle", "utm", "pvm", "vmwarevm", "vbox"]
+
+    nonisolated static func bigSearch(_ home: String, over size: Int64) -> [String] {
+        let skipped = ["-path", home + "/Library", "-o", "-name", ".?*", "-o", "-name", "node_modules"] + packages.flatMap { ["-o", "-iname", "*." + $0] }
+        return ["-x", home, "-mindepth", "1", "-type", "d", "("] + skipped + [")", "-prune", "-o", "-type", "f", "-size", "+\(size)c", "-print0"]
+    }
+
+    private(set) var hidden: [HiddenFolder] = []
+    private(set) var findingHidden = false
+    private(set) var hiddenSearched = false
+
+    /// Adds up the hidden folders in your home folder, a few at a time. Some hold a great many small files, so this can take a minute.
+    func findHidden() {
+        guard !findingHidden else { return }
+        findingHidden = true
+        hidden = []
+        Task {
+            var waiting = await Task.detached { HiddenFolder.candidates(URL(fileURLWithPath: NSHomeDirectory())) }.value[...]
+            await withTaskGroup(of: (HiddenFolder, Int64).self) { group in
+                func next() {
+                    guard let f = waiting.popFirst() else { return }
+                    group.addTask(priority: .utility) {
+                        let out = await Shell.run("/usr/bin/du", ["-skx", f.url.path]).out
+                        return (f, (Int64(out.split(separator: "\t").first.map(String.init) ?? "") ?? 0) * 1024)
+                    }
+                }
+                for _ in 0..<3 { next() }
+                for await (f, size) in group {
+                    if size >= 250_000_000 {
+                        var f = f
+                        f.size = size
+                        hidden.append(f)
+                        hidden.sort { $0.size > $1.size }
+                    }
+                    next()
+                }
+            }
+            findingHidden = false
+            hiddenSearched = true
         }
     }
 
     func findOldDownloads() {
         let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
-        let keys: [URLResourceKey] = [.contentAccessDateKey, .creationDateKey, .totalFileAllocatedSizeKey, .isDirectoryKey]
+        let keys: [URLResourceKey] = [.contentAccessDateKey, .creationDateKey, .contentModificationDateKey, .totalFileAllocatedSizeKey, .isDirectoryKey]
         let cutoff = Date().addingTimeInterval(-90 * 86_400)
         Task {
             let list: [TrashCandidate] = await withCheckedContinuation { c in
@@ -108,10 +155,12 @@ final class StorageModel {
                     var r: [TrashCandidate] = []
                     for u in items {
                         guard let v = try? u.resourceValues(forKeys: Set(keys)) else { continue }
-                        let last = max(v.contentAccessDate ?? .distantPast, v.creationDate ?? .distantPast)
+                        // macOS skips most updates of the access date, so also ask when it was last opened from Finder or an app.
+                        let opened = MDItemCreateWithURL(nil, u as CFURL).flatMap { MDItemCopyAttribute($0, kMDItemLastUsedDate) as? Date }
+                        let last = [v.contentAccessDate, v.creationDate, v.contentModificationDate, opened].compactMap { $0 }.max() ?? .distantPast
                         guard last < cutoff else { continue }
                         let size = v.isDirectory == true ? FileSize.of(u) : Int64(v.totalFileAllocatedSize ?? 0)
-                        r.append(TrashCandidate(url: u, size: size, note: "Last opened \(last.formatted(date: .abbreviated, time: .omitted))"))
+                        r.append(TrashCandidate(url: u, size: size, note: "Last used \(last.formatted(date: .abbreviated, time: .omitted))"))
                     }
                     c.resume(returning: r.sorted { $0.size > $1.size })
                 }
@@ -125,6 +174,46 @@ final class StorageModel {
         var r: [TrashCandidate] = []
         for u in items { r.append(TrashCandidate(url: u, size: await FileSize.ofAsync(u))) }
         return r.sorted { $0.size > $1.size }
+    }
+}
+
+/// A folder in your home folder that Finder doesn't show.
+struct HiddenFolder: Identifiable, Hashable {
+    var url: URL
+    var size: Int64 = 0
+    var note: String
+    /// Only downloads that come back by themselves. The rest can hold settings, history or installed tools.
+    var removable: Bool
+    var unknown = false   // left out of Select All
+    var id: URL { url }
+    var candidate: TrashCandidate { TrashCandidate(url: url, size: size, note: note) }
+
+    /// Everything in ~/.cache on its own, and each other hidden folder.
+    static func candidates(_ home: URL) -> [HiddenFolder] {
+        let fm = FileManager.default
+        func folders(_ dir: URL) -> [URL] {
+            ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])) ?? []).filter {
+                let v = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                return v?.isDirectory == true && v?.isSymbolicLink != true
+            }
+        }
+        let known = ["torch": "AI models from PyTorch", "whisper": "Speech models from Whisper", "uv": "Python packages",
+                     "pip": "Python packages", "puppeteer": "Browsers for automated tests", "ms-playwright": "Browsers for automated tests"]
+        let tools = [".npm": "Downloaded npm packages", ".gradle": "Gradle downloads and settings", ".android": "Android emulators and settings", ".lmstudio": "LM Studio and its AI models",
+                     ".ollama": "Ollama's AI models", ".rustup": "Rust versions", ".cargo": "Rust packages and tools", ".nvm": "Node versions", ".bun": "Bun and its packages",
+                     ".pub-cache": "Dart and Flutter packages", ".docker": "Docker settings and data", ".vscode": "Visual Studio Code extensions", ".cursor": "Cursor extensions and settings",
+                     ".claude": "Claude Code history and settings", ".codex": "Codex history and settings", ".gemini": "Gemini history and settings", ".local": "Tools installed from Terminal"]
+        // Hugging Face has a list of its own, model by model.
+        let caches = folders(home.appendingPathComponent(".cache")).filter { $0.lastPathComponent != "huggingface" }.map { u -> HiddenFolder in
+            if let what = known[u.lastPathComponent] { return HiddenFolder(url: u, note: what + ". Downloaded again when needed", removable: true) }
+            // Any script can keep things here, and some took hours or money to make.
+            return HiddenFolder(url: u, note: "A cache Daybench doesn't know. Look inside before you remove it", removable: true, unknown: true)
+        }
+        let others = folders(home).filter { $0.lastPathComponent.hasPrefix(".") && ![".cache", ".Trash"].contains($0.lastPathComponent) }.map { u in
+            let name = u.lastPathComponent, removable = name == ".npm"
+            return HiddenFolder(url: u, note: (tools[name] ?? "Belongs to a tool") + (removable ? ". Downloaded again when needed" : ". Clean it up from the tool itself"), removable: removable)
+        }
+        return caches + others
     }
 }
 
@@ -179,11 +268,7 @@ struct StorageView: View {
 
                 VStack(spacing: 18) {
                     ToolCard("Large files", symbol: "doc.badge.ellipsis", accessory: {
-                        Picker("", selection: $model.bigThreshold) {
-                            Text("250 MB").tag(Int64(250_000_000)); Text("500 MB").tag(Int64(500_000_000)); Text("1 GB").tag(Int64(1_000_000_000)); Text("5 GB").tag(Int64(5_000_000_000))
-                        }
-                        .labelsHidden().pickerStyle(.menu).frame(width: 96)
-                        .onChange(of: model.bigThreshold) { model.findBig() }
+                        BigSizePicker()
                     }) {
                         if model.findingBig { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
                         else if model.bigFiles.isEmpty {
@@ -219,7 +304,7 @@ struct StorageView: View {
         .tint(t.accent)
         .onAppear {
             if model.folders.allSatisfy({ $0.size == nil }) { model.scan() }
-            if model.bigFiles.isEmpty { model.findBig() }
+            if !model.bigSearched, !model.findingBig { model.findBig() }
         }
         .sheet(item: $review) { r in
             TrashReviewSheet(title: r.title, detail: r.detail, items: r.items) { moved, failed in
@@ -335,6 +420,48 @@ final class UninstallerModel {
     var leftovers: [TrashCandidate] = []
     var appSize: Int64 = 0
     var searching = false
+    private(set) var sizes: [URL: Int64] = [:]
+    private(set) var lastOpened: [URL: Date] = [:]
+    var sort = Sort.name
+    enum Sort: String, CaseIterable { case name = "Name", size = "Size", unused = "Least recently opened" }
+
+    var shown: [InstalledApp] {
+        let list = apps.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        switch sort {
+        case .name: return list
+        case .size: return list.sorted { (sizes[$0.url] ?? 0) > (sizes[$1.url] ?? 0) }
+        case .unused: return list.sorted { (lastOpened[$0.url] ?? .distantPast) < (lastOpened[$1.url] ?? .distantPast) }
+        }
+    }
+
+    /// The small line under an app's name.
+    func detail(_ app: InstalledApp) -> String {
+        let size = sizes[app.url].map { $0 > 0 ? Fmt.bytes($0) : "Part of macOS" } ?? "…"
+        guard sort == .unused else { return size }
+        return size + " · " + (lastOpened[app.url].map { "opened \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "no record of opening it")
+    }
+
+    private func measure() {
+        let list = apps.map(\.url)
+        Task {
+            let found = await Task.detached(priority: .utility) {
+                list.reduce(into: [URL: Date]()) { r, u in
+                    if let item = MDItemCreateWithURL(nil, u as CFURL), let d = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date { r[u] = d }
+                }
+            }.value
+            lastOpened = found
+            // Only what isn't known yet: reading every app takes a few seconds.
+            let new = list.filter { sizes[$0] == nil }
+            guard !new.isEmpty else { return }
+            let out = await Shell.run("/usr/bin/du", ["-sk"] + new.map(\.path)).out
+            var got: [String: Int64] = [:]
+            for line in out.split(separator: "\n") {
+                let p = line.split(separator: "\t", maxSplits: 1)
+                if p.count == 2, let kb = Int64(p[0]) { got[String(p[1])] = kb * 1024 }
+            }
+            for u in new { if let size = got[u.path] { sizes[u] = size } }
+        }
+    }
 
     func loadApps() {
         let dirs = ["/Applications", NSHomeDirectory() + "/Applications"]
@@ -347,6 +474,7 @@ final class UninstallerModel {
             }
         }
         apps = list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        measure()
     }
 
     func select(_ app: InstalledApp) {
@@ -354,8 +482,12 @@ final class UninstallerModel {
         leftovers = []
         searching = true
         Task {
-            appSize = await FileSize.ofAsync(app.url)
-            leftovers = await Self.findLeftovers(app)
+            let size: Int64
+            if let known = sizes[app.url] { size = known } else { size = await FileSize.ofAsync(app.url) }
+            let found = await Self.findLeftovers(app)
+            guard selected == app else { return }   // another app was picked meanwhile
+            appSize = size
+            leftovers = found
             searching = false
         }
     }
@@ -393,23 +525,16 @@ final class UninstallerModel {
     }
 }
 
-struct UninstallerView: View {
-    @State private var model = UninstallerModel()
+/// The Cleaner's first tab.
+struct AppRemovalView: View {
+    @State private var model = CleanerStore.shared.apps
     @State private var review = false
-    @State private var tab = 0
     @State private var protected: InstalledApp?
     @State private var stillThere: InstalledApp?
     @State private var movedCount = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Picker("", selection: $tab) {
-                Text("Remove an app").tag(0)
-                Text("Leftovers & caches").tag(1)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            if tab == 0 { apps } else { LeftoversView() }
-        }
+        apps
         .alert(protected.map { "\($0.name) needs your password to remove" } ?? "", isPresented: Binding(get: { protected != nil }, set: { if !$0 { protected = nil } }), presenting: protected) { app in
             Button("Remove with Password…") { Task { await removeAsAdmin(app) } }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
@@ -451,14 +576,19 @@ struct UninstallerView: View {
                     TextField("Search \(model.apps.count) apps", text: $model.query).textFieldStyle(.plain)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8).pillSurface(glass: false)
+                Picker("Sort by", selection: $model.sort) { ForEach(UninstallerModel.Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                    .pickerStyle(.menu).font(.system(size: 12)).fixedSize()
                 ScrollView(.vertical) {
                 LazyVStack(spacing: 2) {
-                    ForEach(model.apps.filter { model.query.isEmpty || $0.name.localizedCaseInsensitiveContains(model.query) }) { app in
+                    ForEach(model.shown) { app in
                         let on = model.selected == app
                         Button { model.select(app) } label: {
                             HStack(spacing: 10) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 26, height: 26)
-                                Text(app.name).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(Ink.c)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(app.name).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(Ink.c).lineLimit(1)
+                                    Text(model.detail(app)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.o(0.5)).lineLimit(1)
+                                }
                                 Spacer()
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -530,7 +660,6 @@ struct UninstallerView: View {
             .scrollIndicators(.automatic)
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .onAppear { if model.apps.isEmpty { model.loadApps() } }
         .sheet(isPresented: $review) {
             if let app = model.selected {
                 TrashReviewSheet(title: "Remove \(app.name)",
