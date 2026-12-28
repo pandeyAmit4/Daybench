@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2 (2026-12-28)
 
 **New**
 - **Cleaner** replaces the Uninstaller, with five large tabs: remove apps, leftovers, old downloads, large files and memory. It starts pinned to the sidebar

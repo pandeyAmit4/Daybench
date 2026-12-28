@@ -5,7 +5,7 @@
 3. Commit, then push a tag with the same version:
 
    ```bash
-   git tag v1.1 && git push origin v1.1
+   git tag v1.2 && git push origin v1.2
    ```
 
 GitHub then tests, builds and publishes `Daybench.dmg` (see `.github/workflows/release.yml`). The README's download button always gives the latest one. Try it on a second Mac: first launch, permissions, and updating over an older version.
