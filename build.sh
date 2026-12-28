@@ -14,10 +14,11 @@ if [[ "${1:-}" == "--fast" ]]; then
   Tools/compile.sh "$APP/Contents/MacOS/Daybench" build/fast $SOURCES
 else
   xcrun swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -sdk "$SDK" $SOURCES -o "$APP/Contents/MacOS/Daybench" \
-    -framework SwiftUI -framework AppKit -framework IOKit -framework Vision -framework CoreWLAN -lsqlite3
+    -framework SwiftUI -framework AppKit -framework AppIntents -framework CoreImage -framework IOKit -framework Vision -framework CoreWLAN -framework QuickLookUI -lsqlite3
 fi
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+Tools/appintents.sh "$APP/Contents/Resources" build/appintents $SOURCES
 
 # App icon, redrawn whenever Tools/MakeIcon.swift changes.
 ICNS=build/iconwork/AppIcon.icns
@@ -38,9 +39,9 @@ cp $ICNS "$APP/Contents/Resources/AppIcon.icns"
 KEYCHAIN="$HOME/Library/Application Support/Daybench/Signing/daybench-signing.keychain-db"
 if [[ -f "$KEYCHAIN" ]]; then
   security unlock-keychain -p daybench "$KEYCHAIN"
-  codesign --force --sign "Daybench Local Signing" --keychain "$KEYCHAIN" "$APP"
+  codesign --force --entitlements Resources/Daybench.entitlements --sign "Daybench Local Signing" --keychain "$KEYCHAIN" "$APP"
 else
   echo "No local signing identity (run Tools/make-signing-identity.sh); signing ad-hoc. Privacy grants won't survive rebuilds."
-  codesign --force --deep --sign - "$APP"
+  codesign --force --deep --entitlements Resources/Daybench.entitlements --sign - "$APP"
 fi
 echo "Built $APP"

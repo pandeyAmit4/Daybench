@@ -115,10 +115,15 @@ struct Tests {
         check(LeftoverScanner.onlySettings([lib("Preferences/org.acme.tool.plist")]) && !LeftoverScanner.onlySettings([lib("Preferences/com.acme.app.plist"), lib("Caches/com.acme.app")]), "a lone settings file isn't listed")
         let shelf = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-apps-\(UUID().uuidString)")
         let service = shelf.appendingPathComponent("Portal.app/Contents/XPCServices/Sign On.xpc/Contents")
+        let framework = shelf.appendingPathComponent("Portal.app/Contents/Frameworks/PowerLiftKit.framework/Versions/A/Resources")
         try? FileManager.default.createDirectory(at: service, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: framework, withIntermediateDirectories: true)
         try? (["CFBundleIdentifier": "com.Acme.Broker"] as NSDictionary).write(to: service.appendingPathComponent("Info.plist"))
+        try? (["CFBundleIdentifier": "com.microsoft.powerlift.PowerLiftKit"] as NSDictionary).write(to: framework.appendingPathComponent("Info.plist"))
         let nested = LeftoverScanner.nestedBundleIDs([shelf.path])
-        check(nested == ["com.acme.broker"] && LeftoverScanner.belongsToInstalled("com.acme.broker", nested), "a service deep inside an app keeps its data")
+        check(nested == ["com.acme.broker", "com.microsoft.powerlift.powerliftkit"]
+              && LeftoverScanner.belongsToInstalled("com.acme.broker", nested)
+              && LeftoverScanner.belongsToInstalled("com.microsoft.powerlift.sqlite3", nested), "a service or framework deep inside an app keeps its data")
         try? FileManager.default.removeItem(at: shelf)
 
         print("Cleaner")
@@ -131,10 +136,14 @@ struct Tests {
         let shelf2 = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-caches-\(UUID().uuidString)")
         for f in ["com.acme.app", "com.open.app", "com.apple.x", "pip"] { try? FileManager.default.createDirectory(at: shelf2.appendingPathComponent(f), withIntermediateDirectories: true) }
         var cacheFolder = StorageFolder(name: "c", path: shelf2.path, symbol: "", hint: "", clearable: true, mixed: true)
-        let offered = await StorageModel.shared.contents(of: cacheFolder, running: ["com.open.app"])
-        check(Set(offered.map(\.url.lastPathComponent)) == ["com.acme.app", "pip"] && !offered.contains(where: \.checked), "clearing app caches starts with nothing ticked")
+        try? Data(count: 20_000).write(to: shelf2.appendingPathComponent("loose.bin"))
+        let (offered, unmeasured) = StorageModel.shared.contents(of: cacheFolder, running: ["com.open.app"])
+        check(Set(offered.map(\.url.lastPathComponent)) == ["com.acme.app", "pip", "loose.bin"] && !offered.contains(where: \.checked), "clearing app caches starts with nothing ticked")
+        check(offered.first?.url.lastPathComponent == "loose.bin" && offered[0].size >= 20_000 && Set(unmeasured.map(\.lastPathComponent)) == ["com.acme.app", "pip"], "Clear opens without adding up folders first")
+        let du = StorageModel.sizes("120\t/c/com.acme.app\n8\t/c/My cache\n0\t/c/pip\n140\t/c\n")
+        check(du.total == 143_360 && du.inside == ["com.acme.app": 122_880, "My cache": 8_192, "pip": 0] && StorageModel.sizes("64\t/c\n").total == 65_536 && StorageModel.sizes("").total == 0, "one look at a folder gives its size and the size of what's inside")
         cacheFolder.mixed = false
-        check(await StorageModel.shared.contents(of: cacheFolder, running: []).allSatisfy(\.checked), "a folder that's rebuilt as a whole starts ticked")
+        check(StorageModel.shared.contents(of: cacheFolder, running: []).items.allSatisfy(\.checked), "a folder that's rebuilt as a whole starts ticked")
         check(StorageModel.shared.folders.filter(\.mixed).map(\.path) == ["~/Library/Caches"], "Library/Caches is treated as mixed")
         try? FileManager.default.removeItem(at: shelf2)
         let den = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-editor-\(UUID().uuidString)")
@@ -272,12 +281,65 @@ struct Tests {
         let part1 = TokenScanner.parseCodex(growing, cutoff: long)
         more(growing, String(codexUsage("b").dropFirst(40)) + "\n")
         let part2 = TokenScanner.parseCodex(growing, cutoff: long, from: part1.resume)
-        check(part1.records.map(\.id) == ["a"] && part2.records.map(\.id) == ["b"] && !part2.fresh && part2.records.first?.model == "gpt-6.1-terra" && part2.records.first?.project == "docs", "a growing log is read on, a half-written line too")
+        check(part1.records.map(\.key) == [.init(.codex, "a")] && part2.records.map(\.key) == [.init(.codex, "b")] && !part2.fresh && part2.records.first?.model == "gpt-6.1-terra" && part2.records.first?.project == "docs", "a growing log is read on, a half-written line too")
         check(TokenScanner.parseCodex(growing, cutoff: long, from: part2.resume).records.isEmpty, "nothing new, nothing read")
         try? Data((codexUsage("z") + "\n" + String(repeating: codexUsage("y") + "\n", count: 9)).utf8).write(to: growing)
         let redone = TokenScanner.parseCodex(growing, cutoff: long, from: part2.resume)
-        check(redone.fresh && redone.records.first?.id == "z", "a rewritten one starts over")
+        check(redone.fresh && redone.records.first?.key == .init(.codex, "z"), "a rewritten one starts over")
         check(g.first?.input == 15 && g.first?.output == 9 && g.first?.project == "atlas", "Copilot: same, with the project looked up")
+
+        print("Only what changed")
+        let saved0 = TokenRecord(id: "msg-1", h: .codex, t: 5, model: "gpt-6.1-terra-with-a-long-name", project: "atlas", input: 1, cacheRead: 2, cacheWrite: 3, output: 4, cacheWriteLong: 2, fast: true)
+        let again = (try? JSONEncoder().encode(saved0)).flatMap { try? JSONDecoder().decode(TokenRecord.self, from: $0) }
+        check(again?.key == saved0.key && again?.total == 10 && again?.model == saved0.model && again?.project == "atlas" && again?.cacheWriteLong == 2 && again?.fast == true, "a saved AI record comes back the same")
+        let older = try? JSONDecoder().decode(TokenRecord.self, from: Data(#"{"id":"msg-1","h":"codex","t":5,"model":"m","input":1,"cacheRead":2,"cacheWrite":3,"output":4}"#.utf8))
+        check(older?.key == saved0.key && older?.total == 10, "and one saved by 1.1 is still understood")
+        check(TokenRecord.Key(.codex, "a") != TokenRecord.Key(.claudeCode, "a"), "two tools can use the same request ID")
+        check(LogChanges.log("/x/chat.db-wal") == "/x/chat.db" && LogChanges.log("/x/chat.jsonl") == "/x/chat.jsonl", "a write to a database's side file counts as one to the database")
+        func flags(_ f: Int...) -> FSEventStreamEventFlags { FSEventStreamEventFlags(f.reduce(0, |)) }
+        check(LogChanges.needsFullLook(flags(kFSEventStreamEventFlagItemIsDir, kFSEventStreamEventFlagItemRenamed)) && LogChanges.needsFullLook(flags(kFSEventStreamEventFlagMustScanSubDirs)), "a moved folder means looking at everything")
+        check(!LogChanges.needsFullLook(flags(kFSEventStreamEventFlagItemIsFile, kFSEventStreamEventFlagItemRenamed)) && !LogChanges.needsFullLook(flags(kFSEventStreamEventFlagItemIsDir, kFSEventStreamEventFlagItemCreated)), "a moved file or a new folder doesn't")
+        let userHome = FileManager.default.homeDirectoryForCurrentUser.path
+        check(TokenScanner.harness(of: userHome + "/.claude/projects/p/a.jsonl") == .claudeCode && TokenScanner.harness(of: userHome + "/.claude/projects/p/a.txt") == nil
+              && TokenScanner.harness(of: userHome + "/.claude/projects/.x/a.jsonl") == nil && TokenScanner.harness(of: "/tmp/a.jsonl") == nil, "only real logs are read")
+
+        // A made-up Biome file: 32 bytes of header, then one app start per record.
+        let biome = logs.appendingPathComponent("biome"), t0 = Date().timeIntervalSinceReferenceDate
+        func focus(_ time: Double, _ id: String) -> Data {
+            var d = Data([0x08, 1, 0x11]); withUnsafeBytes(of: time.bitPattern.littleEndian) { d.append(contentsOf: $0) }
+            d.append(contentsOf: [0x1a, UInt8(id.utf8.count)]); d.append(Data(id.utf8)); return d
+        }
+        let oneDay = 86_400.0, seen = BiomeReader.Parsed()
+        var file0 = Data(count: 32) + focus(t0 - 5 * oneDay, "com.apple.Safari") + focus(t0 - oneDay, "com.apple.Notes") + Data(count: 32)
+        func events(_ lo: Double, _ hi: Double) -> [String] {
+            try? file0.write(to: biome)
+            let a = try? FileManager.default.attributesOfItem(atPath: biome.path)
+            return seen.events(biome.path, size: Int64(file0.count), modified: a?[.modificationDate] as? Date, layout: BiomeReader.screenTime, lo: t0 - lo * oneDay, hi: t0 - hi * oneDay).map(\.bundle)
+        }
+        check(events(7, 3) == ["com.apple.Safari"] && events(7, -1) == ["com.apple.Safari", "com.apple.Notes"], "looking at last week first doesn't hide this week")
+        try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: biome.path)
+        let fixed = Date(timeIntervalSince1970: 1_000_000)
+        func same(_ lo: Double) -> [String] { seen.events(biome.path, size: Int64(file0.count), modified: fixed, layout: BiomeReader.screenTime, lo: t0 - lo * oneDay, hi: t0).map(\.bundle) }
+        check(same(2) == ["com.apple.Notes"] && same(9).count == 2, "and going further back reads the file again")
+        file0 = file0.dropLast(32) + focus(t0 - 60, "com.apple.Mail") + Data(count: 32)
+        check(events(7, -1).last == "com.apple.Mail", "a file that grew is read again")
+
+        check(Heartbeat.interval(visible: true, focusing: false) == 1 && Heartbeat.interval(visible: false, focusing: true) == 1 && Heartbeat.interval(visible: false, focusing: false) == 5, "seconds are only counted one by one when someone can see them")
+        check(abs(WellnessStore.elapsed(from: now, to: now.addingTimeInterval(5.4)) - 5.4) < 0.01 && WellnessStore.elapsed(from: nil, to: now) == 1, "a slower timer still counts all the time")
+        check(WellnessStore.elapsed(from: now, to: now.addingTimeInterval(8 * 3600)) == 1 && WellnessStore.elapsed(from: now, to: now.addingTimeInterval(-60)) == 1, "but not a night's sleep, or a clock set back")
+
+        print("Opening the chat that's done")
+        let chats = logs.appendingPathComponent("chats/a/b")
+        try? FileManager.default.createDirectory(at: chats, withIntermediateDirectories: true)
+        func chat(_ id: String, _ session: String) { try? Data(#"{"sessionId":"\#(id)","cliSessionId":"\#(session)","title":"x"}"#.utf8).write(to: chats.appendingPathComponent("local_\(session).json")) }
+        chat("local_11-aa", "one"); chat("local_22-bb", "two"); chat("local_x&source=evil", "three")
+        let chatRoot = logs.appendingPathComponent("chats")
+        check(ClaudeChats.link(for: "two", in: chatRoot)?.absoluteString == "claude://code/continue?session=local_22-bb", "the session's own chat is found")
+        check(ClaudeChats.link(for: "none", in: chatRoot) == nil && ClaudeChats.link(for: "", in: chatRoot) == nil, "an unknown session opens just the app")
+        check(ClaudeChats.link(for: "three", in: chatRoot) == nil, "an ID that isn't one never becomes a link")
+        let doneCard = Nudge(kind: .info, title: "Claude Code is done", body: "", actions: [.init(id: "open.agent:/x.jsonl", title: "Open Chat", primary: true), .init(id: "dismiss", title: "OK")])
+        check(doneCard.clickAction == "open.agent:/x.jsonl", "clicking the card does what its button does")
+        check(Nudge(kind: .water, title: "", body: "", actions: [.init(id: "water.log", title: "", primary: true)]).clickAction == "open", "but never logs a glass by accident")
 
         print("Agents")
         func said(_ time: String, _ text: String, _ extra: String = "") -> String { #"{"type":"user","timestamp":"2026-12-22T\#(time).000Z","cwd":"/Users/me/atlas"\#(extra),"message":{"role":"user","content":"\#(text)"}}"# }
@@ -432,6 +494,347 @@ struct Tests {
         check(abs(hours([Meeting(title: "a", start: clock(25), end: clock(55))]) - 50) < 0.01, "a partial overlap counts once")
         check(abs(hours([Meeting(title: "a", start: clock(120), end: clock(150)), Meeting(title: "b", start: clock(130), end: clock(140))]) - 55) < 0.01, "two meetings at the same time count once")
         check(TimesheetModel.cell("=HYPERLINK(1)") == "\"'=HYPERLINK(1)\"" && TimesheetModel.cell("a \"b\"") == "\"a \"\"b\"\"\"", "a title can't become a spreadsheet formula")
+
+        print("Hardening & edge cases")
+        // Shell & AppleScript argument safety
+        let tricky = "/Applications/Day\"$(id)\" `bench`.app"
+        let relArgs = Relauncher.arguments(for: tricky)
+        check(relArgs.count == 4 && relArgs[2] == "--" && relArgs[3] == tricky && !relArgs[1].contains(tricky), "relaunch passes bundle path via positional arg, never interpolated")
+        let adminCmd = "echo \"a\\b\"\nrm -rf /nope"
+        let adminArgs = Shell.adminArgs(for: adminCmd)
+        check(adminArgs.last == adminCmd && adminArgs.contains("on run argv") && adminArgs.contains("--"), "admin shell command goes through osascript argv")
+        // SQLite URI percent-encoding
+        check(SQLite.uri(path: "/Users/a/100%?a#b.db", query: "mode=ro") == "file:/Users/a/100%25%3Fa%23b.db?mode=ro", "SQLite URI encodes %, ? and # in paths")
+        // Network rate wraparound / reset safety
+        check(PulseModel.netRate(prev: 1000, cur: 3000, dt: 2) == 1000 && PulseModel.netRate(prev: 4_294_967_290, cur: 100, dt: 2) == 0, "network rate clamps counter resets instead of underflowing")
+        // Thread-safe ISO 8601 parsing
+        check(ISO8601.parse("2026-12-22T10:00:00.123Z") != nil && ISO8601.parse("2026-12-22T10:00:00Z") != nil && ISO8601.parse("not-a-date") == nil, "ISO8601 parses with and without fractional seconds")
+        // DST-safe KeepAwake.untilMidnight & TokenStore.peakHour
+        let dstBackNoon = at(2026, 10, 25, 0, 30)   // Europe/Brussels clocks go back: 25h day
+        check(abs(KeepAwake.untilMidnight(from: dstBackNoon, calendar: cal) - 24.5 * 3600) < 1, "untilMidnight counts 25h on fall-back day")
+        let dstFwdNoon = at(2026, 3, 29, 0, 30)     // Europe/Brussels clocks spring forward: 23h day
+        check(abs(KeepAwake.untilMidnight(from: dstFwdNoon, calendar: cal) - 22.5 * 3600) < 1, "untilMidnight counts 23h on spring-forward day")
+        let lateRec = TokenRecord(id: "dst-1", h: .claudeCode, t: at(2026, 10, 25, 23, 15).timeIntervalSince1970, model: "m", project: nil, input: 1, cacheRead: 0, cacheWrite: 0, output: 500)
+        check(TokenStore.peakHour(in: [lateRec], on: at(2026, 10, 25), calendar: cal)?.hour == 23, "peakHour maps 23:15 on a 25-hour DST day to hour 23")
+        // Clipboard ignored apps
+        check(ClipboardStore.shouldIgnore(app: "com.bitwarden.desktop", excluded: ClipboardStore.defaultExcludedApps)
+              && ClipboardStore.shouldIgnore(app: "COM.APPLE.PASSWORDS", excluded: ClipboardStore.defaultExcludedApps)
+              && !ClipboardStore.shouldIgnore(app: "com.apple.Safari", excluded: ClipboardStore.defaultExcludedApps), "clipboard ignores excluded apps case-insensitively")
+        // SQLiteCache hit/miss behavior
+        let cacheProbe = SQLiteCache()
+        let cacheRange = DateInterval(start: at(2026, 12, 1), end: at(2026, 12, 8))
+        let s1 = SQLiteCache.Stamp(size: 100, modified: at(2026, 12, 7), walSize: 20, walModified: at(2026, 12, 7, 12))
+        let s2 = SQLiteCache.Stamp(size: 100, modified: at(2026, 12, 7), walSize: 40, walModified: at(2026, 12, 7, 13))
+        cacheProbe.set("/tmp/k.db", stamp: s1, range: cacheRange, batch: UsageBatch(), status: .ready(5))
+        check(cacheProbe.get("/tmp/k.db", stamp: s1, covering: DateInterval(start: at(2026, 12, 2), end: at(2026, 12, 7))) != nil, "SQLiteCache hits for unchanged file covering range")
+        check(cacheProbe.get("/tmp/k.db", stamp: s2, covering: cacheRange) == nil, "SQLiteCache misses when WAL grows")
+        check(cacheProbe.get("/tmp/k.db", stamp: s1, covering: DateInterval(start: at(2026, 11, 20), end: at(2026, 12, 8))) == nil, "SQLiteCache misses when requested range expands")
+        // Soundscape atomic track round-trip without CaseIterable allocation
+        let synth = Synth()
+        check(Soundscape.allCases.allSatisfy { s in synth.target = s; return synth.target == s }, "every soundscape round-trips cleanly through Synth")
+
+        print("Next meeting, window match, legibility, units, links & dev junk")
+        // Call URL extraction & next-meeting selection
+        check(MeetingRules.callURL(in: [nil, "Join here: https://meet.google.com/abc-defg-hij).", "notes"])?.absoluteString == "https://meet.google.com/abc-defg-hij", "extracts Meet link and trims punctuation")
+        check(MeetingRules.callURL(in: ["https://us02web.zoom.us/j/987654321?pwd=xyz"])?.host == "us02web.zoom.us", "extracts Zoom link with query")
+        check(MeetingRules.callURL(in: ["Room 4", "https://example.com/docs", "javascript:zoom.us/j/1"]) == nil, "ignores non-call links and non-http schemes")
+        check(MeetingRules.callURL(in: ["https://evil.example/meet.google.com/abc", "https://evil.example/?u=https://zoom.us/j/123"]) == nil
+              && !MeetingRules.hasCallLink("https://evil.example/meet.google.com/abc"),
+              "rejects spoofed call links where a provider domain only appears in the path or query")
+        let dupA = Meeting(title: "Sync", start: now, end: now.addingTimeInterval(1800), joinURL: nil)
+        let dupB = Meeting(title: "Sync", start: now, end: now.addingTimeInterval(1800), joinURL: URL(string: "https://meet.google.com/xyz-abcd-efg"))
+        let deduped = MeetingRules.deduplicate([dupA, dupB])
+        check(deduped.count == 1 && deduped.first?.joinURL == dupB.joinURL, "deduplicates meetings across two calendars and keeps the copy with a call link")
+        let mPast = Meeting(title: "Ending", start: now.addingTimeInterval(-3540), end: now.addingTimeInterval(60))
+        let mLive = Meeting(title: "Standup", start: now.addingTimeInterval(-600), end: now.addingTimeInterval(1200), joinURL: URL(string: "https://meet.google.com/a-b-c"))
+        let mSoon = Meeting(title: "Review", start: now.addingTimeInterval(900), end: now.addingTimeInterval(2700))
+        let mLongNoLink = Meeting(title: "Workshop", start: now.addingTimeInterval(-1800), end: now.addingTimeInterval(7200), joinURL: nil)
+        let mCallInTwo = Meeting(title: "Quick Call", start: now.addingTimeInterval(120), end: now.addingTimeInterval(1920), joinURL: URL(string: "https://us02web.zoom.us/j/555"))
+        let mFar = Meeting(title: "Tomorrow", start: now.addingTimeInterval(18 * 3600), end: now.addingTimeInterval(19 * 3600))
+        check(MeetingRules.next(in: [mSoon, mLive], now: now)?.title == "Standup", "in-progress meeting with >2m left wins")
+        check(MeetingRules.next(in: [mLongNoLink, mCallInTwo], now: now)?.title == "Quick Call", "a long linkless event doesn't hide an upcoming call starting soon")
+        check(MeetingRules.next(in: [mPast, mSoon], now: now)?.title == "Review", "ending-soon meeting yields to upcoming one")
+        check(MeetingRules.next(in: [mFar], now: now) == nil, "meetings over 12h away aren't shown as next")
+        check(MeetingRules.countdown(for: mLive, now: now).hasPrefix("Now") && MeetingRules.countdown(for: mSoon, now: now).hasPrefix("In "), "countdown labels live and upcoming meetings")
+
+        // Exact terminal window matching
+        check(AgentWatch.matchScore(title: "Daybench — zsh", document: "file:///Users/me/workspace/Daybench", project: "Daybench", cwd: "/Users/me/workspace/Daybench", harness: .claudeCode, home: "/Users/me") == 100, "exact cwd in document scores 100")
+        check(AgentWatch.matchScore(title: "~/workspace/Daybench — claude", document: nil, project: "Daybench", cwd: "/Users/me/workspace/Daybench", harness: .claudeCode, home: "/Users/me") == 115, "tilde path plus harness hint scores highest")
+        func homeScore(_ title: String, _ doc: String? = nil) -> Int { AgentWatch.matchScore(title: title, document: doc, project: "No project folder", cwd: "/Users/me", home: "/Users/me") }
+        check(homeScore("~/other — zsh") == 0 && homeScore("zsh", "file:///Users/me/other") == 0 && homeScore("/Users/me/other") == 0
+              && homeScore("~ — zsh") == 100 && homeScore("zsh", "file:///Users/me/") == 100, "a chat started in the home folder doesn't match windows in other folders")
+        let whole = AgentWatch.matchScore(title: "atlas-web — zsh", document: nil, project: "atlas-web", cwd: nil)
+        check(whole == 70
+              && AgentWatch.matchScore(title: "my-atlas-web-backup", document: nil, project: "atlas-web", cwd: nil) == 0
+              && AgentWatch.matchScore(title: "api-docs — zsh", document: nil, project: "api", cwd: "/Users/me/code/api", home: "/Users/me") == 0
+              && AgentWatch.matchScore(title: "~/code/api-docs — claude", document: nil, project: "api", cwd: "/Users/me/code/api", home: "/Users/me") == 0
+              && AgentWatch.matchScore(title: "other-repo — zsh", document: nil, project: "atlas-web", cwd: nil) == 0,
+              "exact project/path tokens match and never collide with sibling names like api-docs")
+
+        // Legibility helpers
+        check(!Surface.effectiveGlass(preference: true, reduceTransparency: true) && Surface.effectiveGlass(preference: true, reduceTransparency: false) && !Surface.effectiveGlass(preference: false, reduceTransparency: false), "Reduce Transparency overrides Liquid Glass")
+        check(Ink.opacity(0.5, highContrast: true) > Ink.opacity(0.5, highContrast: false) && Ink.opacity(0.08, highContrast: true) > 0.08, "Increase Contrast lifts captions and borders")
+
+        // Clipboard filters
+        let cText = ClipItem(text: "hello", date: now, pinned: false)
+        let cLink = ClipItem(text: "https://daybench.app", date: now, pinned: true)
+        let cImg = ClipItem(text: "", date: now, pinned: false, image: ClipImage(file: "a.png", width: 10, height: 10, bytes: 100))
+        check(ClipFilter.images.matches(cImg) && !ClipFilter.images.matches(cText) && ClipFilter.links.matches(cLink) && !ClipFilter.links.matches(cText) && ClipFilter.pinned.matches(cLink) && !ClipFilter.pinned.matches(cImg) && ClipFilter.text.matches(cText) && !ClipFilter.text.matches(cImg), "clipboard filter chips match each kind")
+
+        // Unit conversion
+        let us = Locale(identifier: "en_US")
+        check(UnitConvert.evaluate("32 f to c", locale: us)?.display == "0 °C" && UnitConvert.evaluate("100 c in f", locale: us)?.display == "212 °F", "temperature converts C and F")
+        check(UnitConvert.evaluate("120 lb to kg", locale: us)?.display == "54.43 kg" && UnitConvert.evaluate("10 km to mi", locale: us)?.display == "6.21 mi", "weight and length convert accurately")
+        let de = Locale(identifier: "de_DE")
+        check(UnitConvert.evaluate("0,125 kg to g", locale: us)?.display == "125 g" && UnitConvert.evaluate("0,125 kg to g", locale: de)?.display == "125 g"
+              && UnitConvert.evaluate("1,250 kg to g", locale: de)?.display == "1.250 g" && UnitConvert.evaluate("1,250 kg to g", locale: us)?.display == "1,250,000 g"
+              && UnitConvert.evaluate("1,000,000 b to mb", locale: de)?.display == "1 MB", "a comma is a decimal point or a thousands separator depending on where you live")
+        check(UnitConvert.evaluate("1,000 lb to kg", locale: us)?.display == "453.59 kg"
+              && UnitConvert.evaluate("12,5 kg to g", locale: us)?.display == "12,500 g",
+              "distinguishes thousands commas from European decimal commas")
+        check(UnitConvert.evaluate("2 pints to ml", locale: us)?.display == "946.35 ml"
+              && UnitConvert.evaluate("2 pt to ml", locale: us)?.display == "946.35 ml"
+              && UnitConvert.evaluate("12 pt to px", locale: us)?.display == "16 px",
+              "handles pints and disambiguates pt between volume and CSS points")
+        check(UnitConvert.evaluate("24 px to rem", locale: us)?.display == "1.5 rem" && UnitConvert.evaluate("500 mb to gb", locale: us)?.display == "0.5 GB", "CSS and data units convert accurately")
+        check(UnitConvert.evaluate("10 kg to km", locale: us) == nil && UnitConvert.evaluate("hello to world", locale: us) == nil, "mismatched or non-unit queries return nil")
+
+        // Link cleaner
+        let dirty = LinkCleaner.clean("https://example.com/post?id=42&utm_source=twitter&utm_medium=social&fbclid=abc")
+        check(dirty?.url == "https://example.com/post?id=42" && dirty?.removed == 3, "strips tracking params while keeping real ones")
+        let encodedPlus = LinkCleaner.clean("https://example.com/search?q=a%2Bb&utm_source=x")
+        check(encodedPlus?.url == "https://example.com/search?q=a%2Bb" && encodedPlus?.removed == 1, "preserves percent-encoded characters like %2B when stripping trackers")
+        let allTrackers = LinkCleaner.clean("https://x.com/user/status/123?s=20&t=xyz")
+        check(allTrackers?.url == "https://x.com/user/status/123" && allTrackers?.removed == 2, "strips X tracking params and drops empty ?")
+        let alreadyClean = LinkCleaner.clean("https://youtube.com/watch?v=dQw4w9WgXcQ&t=30")
+        check(alreadyClean?.url == "https://youtube.com/watch?v=dQw4w9WgXcQ&t=30" && alreadyClean?.removed == 0, "keeps meaningful YouTube params untouched")
+        check(LinkCleaner.clean("not a url") == nil, "non-URLs return nil")
+
+        // Developer junk scanner
+        let devRoot = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-devjunk-\(UUID().uuidString)")
+        let oldNode = devRoot.appendingPathComponent("old-web")
+        let freshNode = devRoot.appendingPathComponent("active-web")
+        let oldRust = devRoot.appendingPathComponent("old-rust")
+        let fakeTarget = devRoot.appendingPathComponent("not-rust")
+        let oldPy = devRoot.appendingPathComponent("old-py")
+        for u in [oldNode.appendingPathComponent("node_modules"), freshNode.appendingPathComponent("node_modules"), freshNode.appendingPathComponent("src"),
+                  oldRust.appendingPathComponent("target"), fakeTarget.appendingPathComponent("target"), oldPy.appendingPathComponent(".venv")] {
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        }
+        try? Data("{}".utf8).write(to: oldNode.appendingPathComponent("package.json"))
+        try? Data("{}".utf8).write(to: freshNode.appendingPathComponent("package.json"))
+        try? Data("console.log(1)".utf8).write(to: freshNode.appendingPathComponent("src/index.ts"))
+        try? Data("[package]".utf8).write(to: oldRust.appendingPathComponent("Cargo.toml"))
+        try? Data("[project]".utf8).write(to: oldPy.appendingPathComponent("pyproject.toml"))
+        // Age old projects back 60 days (and age freshNode's node_modules too, keeping src/index.ts fresh).
+        let sixtyDaysAgo = now.addingTimeInterval(-60 * 86_400)
+        for u in [oldNode, oldNode.appendingPathComponent("package.json"), oldNode.appendingPathComponent("node_modules"),
+                  oldRust, oldRust.appendingPathComponent("Cargo.toml"), oldRust.appendingPathComponent("target"),
+                  oldPy, oldPy.appendingPathComponent("pyproject.toml"), oldPy.appendingPathComponent(".venv"),
+                  fakeTarget, fakeTarget.appendingPathComponent("target"),
+                  freshNode.appendingPathComponent("node_modules")] {
+            try? FileManager.default.setAttributes([.modificationDate: sixtyDaysAgo], ofItemAtPath: u.path)
+        }
+        check(DevJunk.classify(oldNode.appendingPathComponent("node_modules")) == .node
+              && DevJunk.classify(oldRust.appendingPathComponent("target")) == .rust
+              && DevJunk.classify(oldPy.appendingPathComponent(".venv")) == .python
+              && DevJunk.classify(fakeTarget.appendingPathComponent("target")) == nil, "classifies only verified Node, Rust and Python project folders")
+        let junk = await DevJunk.scan(roots: [devRoot], staleDays: 30, minBytes: 1, now: now, measure: { _ in 20_000_000 })
+        check(Set(junk.map(\.project)) == ["old-web", "old-rust", "old-py"], "offers untouched projects and skips active ones and plain target folders")
+        // An edit a long way down counts, and a project too big to check in full is never offered.
+        let deepApp = devRoot.appendingPathComponent("deep-app"), deepDir = deepApp.appendingPathComponent("src/a/b/c/d/e/f/g")
+        try? FileManager.default.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        for f in ["src/1.ts", "src/2.ts", "src/3.ts"] { try? Data("x".utf8).write(to: deepApp.appendingPathComponent(f)) }
+        if let e = FileManager.default.enumerator(at: deepApp, includingPropertiesForKeys: nil) {
+            for u in e.allObjects.compactMap({ $0 as? URL }) + [deepApp] { try? FileManager.default.setAttributes([.modificationDate: sixtyDaysAgo], ofItemAtPath: u.path) }
+        }
+        let monthAgo = now.addingTimeInterval(-30 * 86_400)
+        check(DevJunk.lastTouched(project: deepApp, ignoring: "node_modules", cutoff: monthAgo, limit: 5) == nil
+              && DevJunk.lastTouched(project: deepApp, ignoring: "node_modules", cutoff: monthAgo).map { $0 <= monthAgo } == true, "a project with too many files to check has no date")
+        try? Data("new".utf8).write(to: deepDir.appendingPathComponent("page.ts"))
+        try? FileManager.default.setAttributes([.modificationDate: sixtyDaysAgo], ofItemAtPath: deepDir.path)
+        check(DevJunk.lastTouched(project: deepApp, ignoring: "node_modules", cutoff: monthAgo).map { $0 > monthAgo } == true, "an edit eight folders down counts as recent work")
+        // Monorepo: root `.git` commit OR deep nested file edit keeps a nested app out of stale junk.
+        let mono = devRoot.appendingPathComponent("mono")
+        let monoApp = mono.appendingPathComponent("apps/web")
+        let monoDeep = monoApp.appendingPathComponent("src/features/auth")
+        for u in [mono.appendingPathComponent(".git/logs"), monoApp.appendingPathComponent("node_modules"), monoDeep] {
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        }
+        try? Data("{}".utf8).write(to: monoApp.appendingPathComponent("package.json"))
+        try? Data("export const x = 1".utf8).write(to: monoDeep.appendingPathComponent("login.ts"))
+        try? Data("ref".utf8).write(to: mono.appendingPathComponent(".git/logs/HEAD"))
+        for u in [mono, mono.appendingPathComponent("apps"), monoApp, monoApp.appendingPathComponent("package.json"),
+                  monoApp.appendingPathComponent("node_modules"), monoApp.appendingPathComponent("src"),
+                  monoApp.appendingPathComponent("src/features"), monoDeep, monoDeep.appendingPathComponent("login.ts")] {
+            try? FileManager.default.setAttributes([.modificationDate: sixtyDaysAgo], ofItemAtPath: u.path)
+        }
+        // Only root `.git/logs/HEAD` is fresh -> monorepo app must not be listed.
+        let monoJunk = await DevJunk.scan(roots: [mono], staleDays: 30, minBytes: 1, now: now, measure: { _ in 20_000_000 })
+        check(monoJunk.isEmpty, "recent commit in enclosing monorepo .git keeps nested app out of stale list")
+        // Age .git too, then edit deep nested source file -> must still not be listed.
+        try? FileManager.default.setAttributes([.modificationDate: sixtyDaysAgo], ofItemAtPath: mono.appendingPathComponent(".git/logs/HEAD").path)
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: monoDeep.appendingPathComponent("login.ts").path)
+        let monoDeepJunk = await DevJunk.scan(roots: [mono], staleDays: 30, minBytes: 1, now: now, measure: { _ in 20_000_000 })
+        check(monoDeepJunk.isEmpty, "recent edit in deep nested source file keeps app out of stale list")
+        try? FileManager.default.removeItem(at: devRoot)
+
+        // Toolbox start, Active Now, custom Tidy rules, Settings backup, Screenshots blur & Shortcuts
+        print("Toolbox start, Active Now, Tidy rules, backup, blur & Shortcuts")
+        check(UsageStore.initialMode(setupDone: false, hasFullDiskAccess: false, savedSource: nil, demo: false) == .toolbox
+              && UsageStore.initialMode(setupDone: true, hasFullDiskAccess: false, savedSource: nil, demo: false) == .toolbox
+              && UsageStore.initialMode(setupDone: true, hasFullDiskAccess: true, savedSource: nil, demo: false) == .day
+              && UsageStore.initialMode(setupDone: true, hasFullDiskAccess: false, savedSource: .live, demo: false) == .day
+              && UsageStore.initialMode(setupDone: false, hasFullDiskAccess: false, savedSource: nil, demo: true) == .day,
+              "new users and users without Full Disk Access start in Toolbox; FDA, Live default and demo start in Today")
+
+        check(ActiveNow.entries(awakeOn: false, awakeRemaining: nil, focusRemaining: nil, musicTrack: nil, workingAgents: 0, pinnedShots: 0, quietOnCall: false).isEmpty,
+              "Active Now strip stays hidden when nothing is running")
+        let activeItems = ActiveNow.entries(awakeOn: true, awakeRemaining: 120, focusRemaining: 900, musicTrack: "Soft Rain", workingAgents: 2, pinnedShots: 1, quietOnCall: true)
+        check(activeItems.count == 6
+              && activeItems.contains(where: { $0.kind == .keepAwake && $0.label.contains("2:00") && $0.stopHelp != nil })
+              && activeItems.contains(where: { $0.kind == .agents && $0.label == "2 agents working" && $0.stopHelp == nil })
+              && activeItems.contains(where: { $0.kind == .pinnedShots && $0.label == "1 pinned shot" && $0.stopHelp != nil }),
+              "Active Now lists every live activity with accurate labels")
+
+        let invRule = Tidy.Rule(name: "Invoices", nameContains: "invoice, receipt", extensions: ["pdf"], destination: "Invoices")
+        let offRule = Tidy.Rule(name: "Disabled", enabled: false, nameContains: "invoice", extensions: [], destination: "Nope")
+        let emptyRule = Tidy.Rule(name: "Empty", nameContains: "", extensions: [], destination: "Empty")
+        check(invRule.matches(fileName: "Acme_Invoice_2026.pdf", ext: "pdf")
+              && invRule.matches(fileName: "coffee-receipt.PDF", ext: "PDF")
+              && !invRule.matches(fileName: "Acme_Invoice_2026.png", ext: "png")
+              && !invRule.matches(fileName: "notes.pdf", ext: "pdf")
+              && !offRule.matches(fileName: "invoice.pdf", ext: "pdf")
+              && !emptyRule.isValid,
+              "custom Tidy rules match combined name and extension criteria and ignore disabled or incomplete rules")
+        let customRoot = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-tidy-rules-\(UUID().uuidString)")
+        let extDest = FileManager.default.temporaryDirectory.appendingPathComponent("daybench-tidy-dest-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: customRoot, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: extDest, withIntermediateDirectories: true)   // pre-existing empty destination folder
+        try? Data("pdf".utf8).write(to: customRoot.appendingPathComponent("acme-invoice.pdf"))
+        try? Data("png".utf8).write(to: customRoot.appendingPathComponent("photo.png"))
+        let absRule = Tidy.Rule(name: "Invoices", nameContains: "invoice", extensions: ["pdf"], destination: extDest.path)
+        let customFound = Tidy.scan(customRoot, olderThan: 0, rules: [absRule])
+        check(customFound.count == 2
+              && customFound.first(where: { $0.url.lastPathComponent == "acme-invoice.pdf" })?.ruleID == absRule.id
+              && customFound.first(where: { $0.url.lastPathComponent == "photo.png" })?.ruleID == nil,
+              "Tidy scan assigns matching files to custom rules and leaves others to built-in kinds")
+        let customMoves = Tidy.move(customFound, in: customRoot, rules: [absRule])
+        check(FileManager.default.fileExists(atPath: extDest.appendingPathComponent("acme-invoice.pdf").path)
+              && FileManager.default.fileExists(atPath: customRoot.appendingPathComponent("Images/photo.png").path),
+              "Tidy move routes custom-rule files to their destination and falls back to kind folders")
+        check(Tidy.undo(customMoves).isEmpty
+              && FileManager.default.fileExists(atPath: customRoot.appendingPathComponent("acme-invoice.pdf").path)
+              && FileManager.default.fileExists(atPath: customRoot.appendingPathComponent("photo.png").path)
+              && FileManager.default.fileExists(atPath: extDest.path)
+              && !FileManager.default.fileExists(atPath: customRoot.appendingPathComponent("Images").path),
+              "Tidy undo restores files, removes folders Tidy created, and keeps pre-existing empty destination folders")
+        try? FileManager.default.removeItem(at: customRoot)
+        try? FileManager.default.removeItem(at: extDest)
+
+        let snap = SettingsSnapshot(
+            themeID: "midnight",
+            glassSurfaces: false,
+            menuShowsTime: false,
+            defaultSource: "screenTime",
+            nudgeStyle: "both",
+            quietDuringCalls: true,
+            pinnedTools: ["cleaner", "screenshots"],
+            tidyRules: [invRule],
+            clockZones: ["Europe/London", "Asia/Tokyo"],
+            clipboardEnabled: true,
+            clipboardClearOnLock: true,
+            clipboardExcludedApps: ["com.1password.1password"]
+        )
+        let encodedSnap = try? SettingsBackup.encode(snap)
+        let decodedSnap = encodedSnap.flatMap { try? SettingsBackup.decode($0) }
+        check(decodedSnap?.themeID == "midnight"
+              && decodedSnap?.glassSurfaces == false
+              && decodedSnap?.tidyRules == [invRule]
+              && decodedSnap?.pinnedTools == ["cleaner", "screenshots"]
+              && decodedSnap?.clipboardClearOnLock == true,
+              "settings snapshot round-trips through JSON cleanly")
+        var futureSnap = snap; futureSnap.schemaVersion = 99
+        let futureData = try? SettingsBackup.encode(futureSnap)
+        check(futureData.flatMap({ try? SettingsBackup.decode($0) }) == nil
+              && (try? SettingsBackup.decode(Data("not json".utf8))) == nil,
+              "settings import rejects corrupt files and unknown future schema versions")
+
+        // Screenshot blur / pixelate redaction: simulate crisp 2px high-contrast text strokes in a small 80x40 crop.
+        let w = 80, h = 40
+        var pixels = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let dark = (x / 2) % 2 == 0
+                let v: UInt8 = dark ? 0 : 255
+                pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = 255
+            }
+        }
+        let cgColorSpace = CGColorSpaceCreateDeviceRGB()
+        let testCG = pixels.withUnsafeMutableBytes { buf -> CGImage? in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: cgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            return ctx.makeImage()
+        }
+        func pixelLum(_ img: CGImage, x: Int, y: Int) -> Int {
+            var px = [UInt8](repeating: 0, count: 4)
+            px.withUnsafeMutableBytes { buf in
+                if let ctx = CGContext(data: buf.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                       space: cgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    ctx.draw(img, in: CGRect(x: -x, y: -(img.height - 1 - y), width: img.width, height: img.height))
+                }
+            }
+            return Int(px[0])
+        }
+        if let src = testCG {
+            let centerRegion = BlurRegion(rect: CGRect(x: 0.25, y: 0.2, width: 0.5, height: 0.6))
+            let blurred = ScreenshotBlur.render(src, regions: [centerRegion], style: .blur, strength: 0.2)
+            let pixelated = ScreenshotBlur.render(src, regions: [centerRegion], style: .pixelate, strength: 0.2)
+            // Inside the region (x=36 vs x=38, originally 0 vs 255), both blur and pixelate must collapse stripe contrast.
+            let bDiff = blurred.map { abs(pixelLum($0, x: 36, y: 20) - pixelLum($0, x: 38, y: 20)) } ?? 255
+            let pDiff = pixelated.map { abs(pixelLum($0, x: 36, y: 20) - pixelLum($0, x: 38, y: 20)) } ?? 255
+            // Outside the region (x=0 vs x=2), original crisp 0/255 contrast must stay untouched.
+            let outDark = blurred.map { pixelLum($0, x: 0, y: 2) }
+            let outLight = blurred.map { pixelLum($0, x: 2, y: 2) }
+            let png = blurred.flatMap { ScreenshotBlur.pngData(of: $0) }
+            check(blurred != nil && pixelated != nil
+                  && bDiff < 25 && pDiff < 25
+                  && outDark == 0 && outLight == 255
+                  && (png?.count ?? 0) > 50,
+                  "screenshot blur and pixelate wipe out high-contrast strokes even at lowest strength, leave outside pixels untouched, and encode PNG")
+        } else {
+            check(false, "failed to create test CGImage for screenshot blur")
+        }
+
+        // Shortcuts / AppIntents helpers
+        check(GetScreenTimeIntent.formatSummary(total: 0, deep: 0, focusScore: 0).contains("No screen time")
+              && GetScreenTimeIntent.formatSummary(total: 7200, deep: 3600, focusScore: 82.4).contains("focus score 82"),
+              "Shortcuts Screen Time intent formats empty and active day summaries")
+        check(SoundscapeChoice.allCases.count == Soundscape.allCases.count, "every ambient track is exposed to Apple Shortcuts")
+
+        // Wellness redesign helpers
+        print("Wellness")
+        check(WellnessSettings().stretchInterval == 45
+              && WellnessSettings.intervalChoices(base: [30, 45, 60, 90], current: 45) == [30, 45, 60, 90]
+              && WellnessSettings.intervalChoices(base: [30, 45, 60, 90], current: 50) == [30, 45, 50, 60, 90],
+              "stretch interval defaults to 45m and preserves legacy saved intervals in sorted order")
+        let neckOnly = StretchLibrary.customRoutine(for: [.neck])
+        let neckWrists = StretchLibrary.customRoutine(for: [.neck, .wrists])
+        check(StretchLibrary.customRoutine(for: []) == nil
+              && StretchLibrary.customRoutine(for: [.eyes]) == nil
+              && neckOnly?.stretches.count == 2 && neckOnly?.seconds == 55
+              && neckWrists?.name == "Neck & Wrists" && neckWrists?.stretches.count == 4 && neckWrists?.seconds == 115,
+              "tight-area custom routine picks matching stretches with their real summed duration")
+        let bIn = BreathCycle.state(at: 2)
+        let bHold = BreathCycle.state(at: 6)
+        let bOut = BreathCycle.state(at: 10)
+        let bEnd = BreathCycle.state(at: 60)
+        check(bIn.phase == .inhale && bIn.scale > 0.6 && bIn.scale < 0.9
+              && bHold.phase == .hold && bHold.scale == 1.0
+              && bOut.phase == .exhale && bOut.scale > 0.6 && bOut.scale < 0.9
+              && bEnd.totalRemaining == 0,
+              "4-4-4 calm breathing phases, scale and remaining time stay accurate across the minute")
 
         print(failures == 0 ? "\nAll passed." : "\n\(failures) failed.")
         exit(failures == 0 ? 0 : 1)

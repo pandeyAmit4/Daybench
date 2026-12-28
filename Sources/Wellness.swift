@@ -151,6 +151,35 @@ enum StretchLibrary {
 
     static func stretch(_ id: String) -> Stretch? { all.first { $0.id == id } }
     static func routine(_ id: String) -> Routine? { routines.first { $0.id == id } }
+
+    /// Areas you can target when building a quick "where are you tight?" stretch routine.
+    static let bodyAreas: [BodyArea] = [.neck, .shoulders, .back, .wrists, .hips, .legs]
+
+    /// Builds a targeted routine for the selected body areas with its real summed duration.
+    static func customRoutine(for areas: Set<BodyArea>) -> Routine? {
+        let ordered = bodyAreas.filter { areas.contains($0) }
+        guard !ordered.isEmpty else { return nil }
+        let perAreaCap = ordered.count == 1 ? 3 : 2
+        var ids: [String] = []
+        for area in ordered {
+            ids.append(contentsOf: all.filter { $0.area == area }.prefix(perAreaCap).map(\.id))
+        }
+        guard !ids.isEmpty else { return nil }
+        let titles = ordered.map(\.title)
+        let name: String
+        switch titles.count {
+        case 1: name = "\(titles[0]) reset"
+        case 2: name = "\(titles[0]) & \(titles[1])"
+        default: name = titles.dropLast().joined(separator: ", ") + " & " + titles.last!
+        }
+        return Routine(
+            id: "custom-\(ordered.map(\.rawValue).joined(separator: "-"))",
+            name: name,
+            blurb: "Targeted stretches for \(name.lowercased())",
+            symbol: ordered[0].symbol,
+            stretchIDs: ids
+        )
+    }
 }
 
 // MARK: - Settings
@@ -161,12 +190,17 @@ struct WellnessSettings: Codable {
     var waterGoal = 8               // glasses a day
     var glassML = 250
     var stretchEnabled = true
-    var stretchInterval = 50        // minutes of unbroken activity
+    var stretchInterval = 45        // minutes of unbroken activity
     var eyesEnabled = false
     var eyesInterval = 20
     var waterLog: [String: [Date]] = [:]
     var moveLog: [String: [String]] = [:]   // day → routine names
     var eyeLog: [String: Int] = [:]
+
+    /// Keeps standard preset choices and includes any previously saved custom interval (like legacy 50m) so one pill is always selected.
+    static func intervalChoices(base: [Int], current: Int) -> [Int] {
+        base.contains(current) ? base : (base + [current]).sorted()
+    }
 }
 
 // MARK: - Engine
@@ -182,7 +216,7 @@ final class WellnessStore {
     private(set) var sinceStretch: TimeInterval = 0
     private(set) var sinceEyes: TimeInterval = 0
     private(set) var isActive = false
-    private var timer: Timer?
+    @ObservationIgnored private var lastTick: Date?
     private var idleBreakCounted = false
 
     private init() {
@@ -199,15 +233,22 @@ final class WellnessStore {
     }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            MainActor.assumeIsolated { WellnessStore.shared.tick() }
-        }
         pruneLogs()
     }
 
     private var dayKey: String { LiveTracker.dayFormatter.string(from: Date()) }
 
-    private func tick() {
+    /// Time to count since the last look. A long gap means the Mac slept, and sleep isn't time at the screen.
+    nonisolated static func elapsed(from last: Date?, to now: Date) -> TimeInterval {
+        guard let last else { return 1 }
+        let d = now.timeIntervalSince(last)
+        return d >= 0 && d <= 15 ? d : 1
+    }
+
+    func tick() {
+        let now = Date()
+        let passed = Self.elapsed(from: lastTick, to: now)
+        lastTick = now
         guard let anyInput = CGEventType(rawValue: ~0) else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         let live = UsageStore.shared.live
@@ -219,7 +260,7 @@ final class WellnessStore {
         }
         idleBreakCounted = false
         guard isActive else { return }
-        sinceWater += 1; sinceStretch += 1; sinceEyes += 1
+        sinceWater += passed; sinceStretch += passed; sinceEyes += passed
 
         var due: [NudgeKind] = []
         if settings.stretchEnabled, nextIn(.stretch) == 0 { due.append(.stretch) }
@@ -252,6 +293,8 @@ final class WellnessStore {
 
     /// Sample data has its own glasses, so trying it out or taking a picture leaves yours alone.
     private var demoGlasses = 5
+    private var demoRests = 3
+    private var demoMoves = ["Desk reset"]
     private var demo: Bool { UsageStore.shared.demo }
     var glassesToday: Int { demo ? demoGlasses : settings.waterLog[dayKey]?.count ?? 0 }
     var waterProgress: Double { Double(glassesToday) / Double(max(settings.waterGoal, 1)) }
@@ -292,8 +335,8 @@ final class WellnessStore {
 
     // MARK: Movement
 
-    var movesToday: [String] { demo ? ["Desk reset"] : settings.moveLog[dayKey] ?? [] }
-    var eyeRestsToday: Int { demo ? 3 : settings.eyeLog[dayKey] ?? 0 }
+    var movesToday: [String] { demo ? demoMoves : settings.moveLog[dayKey] ?? [] }
+    var eyeRestsToday: Int { demo ? demoRests : settings.eyeLog[dayKey] ?? 0 }
 
     /// Picks a routine that fits what you've been doing, with the reason in plain words.
     func suggestion() -> (Routine, String) {
@@ -331,7 +374,7 @@ final class WellnessStore {
     private func nudgeEyes() {
         NudgeCenter.shared.post(Nudge(kind: .eyes, title: "Give your eyes 20 seconds",
                                       body: "Look at something about 6 m (20 ft) away and blink slowly.",
-                                      actions: [.init(id: "eyes.start", title: "Guide me", primary: true),
+                                      actions: [.init(id: "eyes.start", title: "Start 20s", primary: true),
                                                 .init(id: "eyes.done", title: "Done")]),
                                 systemID: "eyes-\(Int(Date().timeIntervalSince1970))")
     }
@@ -343,15 +386,17 @@ final class WellnessStore {
 
     func completed(_ r: Routine) {
         if r.stretches.allSatisfy({ $0.area == .eyes }) {
-            settings.eyeLog[dayKey, default: 0] += 1
-            sinceEyes = 0
+            eyesDone()
         } else {
-            settings.moveLog[dayKey, default: []].append(r.name)
+            if demo { demoMoves.append(r.name) } else { settings.moveLog[dayKey, default: []].append(r.name) }
             sinceStretch = 0
         }
     }
 
-    func eyesDone() { settings.eyeLog[dayKey, default: 0] += 1; sinceEyes = 0 }
+    func eyesDone() {
+        if demo { demoRests += 1 } else { settings.eyeLog[dayKey, default: 0] += 1 }
+        sinceEyes = 0
+    }
 
     func snooze(_ kind: NudgeKind, minutes: Int) {
         let s = TimeInterval(minutes * 60)

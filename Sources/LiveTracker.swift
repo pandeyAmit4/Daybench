@@ -17,6 +17,8 @@ final class LiveTracker {
     var onActivate: ((NSRunningApplication) -> Void)?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var timer: Timer?
+    /// Serial queue for disk writes so app switches and 15s checkpoints never block the UI thread.
+    private let io = DispatchQueue(label: "app.daybench.live-io", qos: .utility)
     let dir: URL
     var onChange: (() -> Void)?
 
@@ -59,6 +61,7 @@ final class LiveTracker {
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        timer?.tolerance = 3
         resume("start")
     }
 
@@ -67,6 +70,7 @@ final class LiveTracker {
         for (c, t) in observers { c.removeObserver(t) }
         observers.removeAll()
         timer?.invalidate()
+        io.sync {}   // make sure every queued write finishes before exit
     }
 
     private func activated(_ id: String?) {
@@ -123,10 +127,14 @@ final class LiveTracker {
     private func checkpoint() {
         guard let c = current else { return }
         let s = Session(b: c.bundle, s: c.start.timeIntervalSinceReferenceDate, e: Date().timeIntervalSinceReferenceDate)
-        if let data = try? JSONEncoder().encode(s) { try? data.write(to: pendingURL, options: .atomic) }
+        let url = pendingURL
+        io.async {
+            if let data = try? JSONEncoder().encode(s) { try? data.write(to: url, options: .atomic) }
+        }
     }
 
     func recover() {
+        io.sync {}
         guard let data = try? Data(contentsOf: pendingURL) else { return }
         try? FileManager.default.removeItem(at: pendingURL)
         guard let s = try? JSONDecoder().decode(Session.self, from: data) else { return }
@@ -137,7 +145,8 @@ final class LiveTracker {
         guard let c = current else { return }
         current = nil
         record(c.bundle, from: c.start, to: end)
-        try? FileManager.default.removeItem(at: pendingURL)
+        let url = pendingURL
+        io.async { try? FileManager.default.removeItem(at: url) }
     }
 
     private func record(_ bundle: String, from begin: Date, to end: Date) {
@@ -158,10 +167,27 @@ final class LiveTracker {
     }
 
     private func append(_ s: Session, day: Date) {
+        let dayStart = Calendar.current.startOfDay(for: day)
         let url = file(for: day)
-        var list = (try? JSONDecoder().decode([Session].self, from: Data(contentsOf: url))) ?? []
+        var list = past[dayStart] ?? (try? JSONDecoder().decode([Session].self, from: Data(contentsOf: url))) ?? []
         list.append(s)
-        if let data = try? JSONEncoder().encode(list) { try? data.write(to: url, options: .atomic) }
+        past[dayStart] = list
+        // Keep the in-memory day cache bounded across weeks of uptime.
+        if past.count > 45, let oldest = past.keys.min(), oldest != dayStart { past.removeValue(forKey: oldest) }
+        let snapshot = list
+        io.async {
+            if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+
+    /// Days loaded into memory. Appends update this directly so the main thread never re-reads JSON on every switch.
+    private var past: [Date: [Session]] = [:]
+    private func sessions(on day: Date) -> [Session]? {
+        if let known = past[day] { return known }
+        guard let data = try? Data(contentsOf: file(for: day)), let list = try? JSONDecoder().decode([Session].self, from: data) else { return nil }
+        past[day] = list
+        if past.count > 45, let oldest = past.keys.min(), oldest != day { past.removeValue(forKey: oldest) }
+        return list
     }
 
     func load(_ range: DateInterval) -> UsageBatch {
@@ -169,8 +195,7 @@ final class LiveTracker {
         let cal = Calendar.current
         var day = cal.startOfDay(for: range.start)
         while day < range.end {
-            if let data = try? Data(contentsOf: file(for: day)),
-               let list = try? JSONDecoder().decode([Session].self, from: data) {
+            if let list = sessions(on: day) {
                 for s in list where s.e > s.s {
                     batch.apps.append(UsageSlice(bundleID: s.b, start: Date(timeIntervalSinceReferenceDate: s.s), duration: s.e - s.s, precise: true, device: nil))
                 }

@@ -47,6 +47,17 @@ struct TokenPrice: Equatable {
 
     /// Tools write the same model differently: "claude-sonnet-5.5", "claude-haiku-4-5-20251001", "claude-opus-5-6[1m]".
     static func of(_ model: String) -> TokenPrice? {
+        lock.lock(); defer { lock.unlock() }
+        if let known = looked[model] { return known }
+        let p = find(model)
+        looked[model] = .some(p)
+        return p
+    }
+    // Asked for every request of a month, about a handful of names.
+    nonisolated(unsafe) private static var looked: [String: TokenPrice?] = [:]
+    private static let lock = NSLock()
+
+    private static func find(_ model: String) -> TokenPrice? {
         var m = model.lowercased().replacingOccurrences(of: ".", with: "-")
         if let b = m.firstIndex(of: "[") { m = String(m[..<b]) }
         if let r = m.range(of: #"-\d{8}$"#, options: .regularExpression) { m.removeSubrange(r) }

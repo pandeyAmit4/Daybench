@@ -271,6 +271,7 @@ enum GitLog {
 // MARK: - View
 
 struct TimesheetView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = TimesheetModel()
     @State private var meetings = MeetingStore.shared
     @State private var expanded: String?
@@ -279,12 +280,11 @@ struct TimesheetView: View {
     var body: some View {
         let t = Theme.current
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
+            FlowRow(spacing: 10) {
                 Picker("", selection: $model.range) {
                     ForEach(TimesheetRange.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer()
                 HStack(spacing: 6) {
                     Text("Hourly rate").font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
                     TextField("0", value: $rate, format: .number).textFieldStyle(.roundedBorder).frame(width: 70)
@@ -295,7 +295,7 @@ struct TimesheetView: View {
                     .disabled(model.visible.isEmpty)
             }
 
-            HStack(spacing: 30) {
+            FlowRow(spacing: 24) {
                 BigStat(value: Fmt.duration(model.totalSeconds), caption: "Active time")
                 BigStat(value: "\(model.visible.count)", caption: "Projects")
                 BigStat(value: Fmt.tokens(model.visible.reduce(0) { $0 + $1.tokens }), caption: "AI tokens")
@@ -305,6 +305,7 @@ struct TimesheetView: View {
                     BigStat(value: (model.totalSeconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), caption: "To invoice", tint: Category.connect.color)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard()
 
             if model.beyondHistory {
@@ -343,36 +344,65 @@ struct TimesheetView: View {
         let hidden = model.hiddenProjects.contains(row.project)
         let open = expanded == row.project
         let maxSecs = max(model.rows.first?.seconds ?? 1, 1)
+        let toggle = Toggle("", isOn: Binding(get: { !hidden }, set: { on in
+            if on { model.hiddenProjects.remove(row.project) } else { model.hiddenProjects.insert(row.project) }
+        }))
+        .toggleStyle(.checkbox).labelsHidden().help("Include in totals and export")
+
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 14) {
-                Button { withAnimation(.smooth) { expanded = open ? nil : row.project } } label: {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Ink.o(0.5))
-                }
-                .buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(row.project).font(.system(size: 13.5, weight: .semibold))
-                    GeometryReader { g in
-                        Capsule().fill(ToolID.timesheets.tint.gradient).frame(width: max(4, g.size.width * row.seconds / maxSecs))
+            if narrow {
+                HStack(spacing: 12) {
+                    Button { withAnimation(.smooth) { expanded = open ? nil : row.project } } label: {
+                        Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Ink.o(0.5))
                     }
-                    .frame(height: 5)
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.project).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+                        GeometryReader { g in
+                            Capsule().fill(ToolID.timesheets.tint.gradient).frame(width: max(4, g.size.width * row.seconds / maxSecs))
+                        }
+                        .frame(height: 5)
+                    }
+                    Spacer(minLength: 8)
+                    toggle
                 }
-                .frame(maxWidth: 360, alignment: .leading)
-                Spacer()
-                stat(Fmt.duration(row.seconds), "time")
-                stat("\(row.days)", row.days == 1 ? "day" : "days")
-                stat(Fmt.tokens(row.tokens), "tokens")
-                stat("\(row.commits.count)", "commits")
-                if meetings.active { stat("\(row.meetingCount)", row.meetingCount == 1 ? "meeting" : "meetings") }
-                if rate > 0 { stat((row.seconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), "amount") }
-                Toggle("", isOn: Binding(get: { !hidden }, set: { on in
-                    if on { model.hiddenProjects.remove(row.project) } else { model.hiddenProjects.insert(row.project) }
-                }))
-                .toggleStyle(.checkbox).help("Include in totals and export")
+                FlowRow(spacing: 14) {
+                    stat(Fmt.duration(row.seconds), "time", align: .leading)
+                    stat("\(row.days)", row.days == 1 ? "day" : "days", align: .leading)
+                    stat(Fmt.tokens(row.tokens), "tokens", align: .leading)
+                    stat("\(row.commits.count)", "commits", align: .leading)
+                    if meetings.active { stat("\(row.meetingCount)", row.meetingCount == 1 ? "meeting" : "meetings", align: .leading) }
+                    if rate > 0 { stat((row.seconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), "amount", align: .leading) }
+                }
+                .padding(.leading, 22)
+            } else {
+                HStack(spacing: 14) {
+                    Button { withAnimation(.smooth) { expanded = open ? nil : row.project } } label: {
+                        Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Ink.o(0.5))
+                    }
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.project).font(.system(size: 13.5, weight: .semibold))
+                        GeometryReader { g in
+                            Capsule().fill(ToolID.timesheets.tint.gradient).frame(width: max(4, g.size.width * row.seconds / maxSecs))
+                        }
+                        .frame(height: 5)
+                    }
+                    .frame(maxWidth: 360, alignment: .leading)
+                    Spacer()
+                    stat(Fmt.duration(row.seconds), "time")
+                    stat("\(row.days)", row.days == 1 ? "day" : "days")
+                    stat(Fmt.tokens(row.tokens), "tokens")
+                    stat("\(row.commits.count)", "commits")
+                    if meetings.active { stat("\(row.meetingCount)", row.meetingCount == 1 ? "meeting" : "meetings") }
+                    if rate > 0 { stat((row.seconds / 3600 * rate).formatted(.number.precision(.fractionLength(0))), "amount") }
+                    toggle
+                }
             }
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     if let p = row.path {
-                        Text(p).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.o(0.4))
+                        Text(p).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.o(0.4)).lineLimit(1).truncationMode(.middle)
                     }
                     ForEach(row.perDay.sorted(by: { $0.key > $1.key }), id: \.key) { day, d in
                         HStack(alignment: .top, spacing: 12) {
@@ -388,11 +418,11 @@ struct TimesheetView: View {
                                 Text("\(m.title.isEmpty ? "Untitled meeting" : m.title) · \(Fmt.duration(m.seconds))").font(.system(size: 11)).foregroundStyle(Ink.o(0.7)).lineLimit(1)
                                 MeetingMenu(title: m.title, model: model, label: "Change")
                             }
-                            .padding(.leading, 102)
+                            .padding(.leading, narrow ? 16 : 102)
                         }
                     }
                 }
-                .padding(.leading, 30)
+                .padding(.leading, narrow ? 14 : 30)
             }
         }
         .padding(14)
@@ -400,11 +430,11 @@ struct TimesheetView: View {
         .opacity(hidden ? 0.45 : 1)
     }
 
-    private func stat(_ v: String, _ c: String) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
+    private func stat(_ v: String, _ c: String, align: HorizontalAlignment = .trailing) -> some View {
+        VStack(alignment: align, spacing: 1) {
             Text(v).font(.system(size: 13, weight: .semibold)).monospacedDigit()
             Text(c).font(.system(size: 10)).foregroundStyle(Ink.o(0.45))
         }
-        .frame(minWidth: 58, alignment: .trailing)
+        .frame(minWidth: align == .trailing ? 58 : 44, alignment: align == .trailing ? .trailing : .leading)
     }
 }

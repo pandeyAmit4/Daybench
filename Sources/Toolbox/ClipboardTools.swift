@@ -5,6 +5,21 @@ import UniformTypeIdentifiers
 
 // MARK: - Clipboard history
 
+enum ClipFilter: String, CaseIterable, Identifiable {
+    case all = "All", text = "Text", images = "Images", links = "Links", pinned = "Pinned"
+    var id: String { rawValue }
+
+    func matches(_ item: ClipItem) -> Bool {
+        switch self {
+        case .all: true
+        case .text: item.image == nil
+        case .images: item.image != nil
+        case .links: item.isLink
+        case .pinned: item.pinned
+        }
+    }
+}
+
 struct ClipItem: Codable, Identifiable, Hashable {
     var id = UUID()
     var text: String
@@ -41,6 +56,33 @@ final class ClipboardStore {
     var images = ClipboardStore.imagesDefault() {
         didSet { UserDefaults.standard.set(images, forKey: "clip.images") }
     }
+    /// Clears unpinned items whenever the screen locks or the Mac sleeps.
+    var clearOnLock = UserDefaults.standard.bool(forKey: "clip.clearOnLock") {
+        didSet { UserDefaults.standard.set(clearOnLock, forKey: "clip.clearOnLock") }
+    }
+    /// Apps whose copies are never recorded, even if they don't mark pasteboard items as concealed.
+    var excludedApps: Set<String> = ClipboardStore.loadExcludedApps() {
+        didSet { UserDefaults.standard.set(Array(excludedApps).sorted(), forKey: "clip.excludedApps") }
+    }
+
+    static let defaultExcludedApps: Set<String> = [
+        "com.apple.keychainaccess", "com.apple.Passwords",
+        "com.1password.1password", "com.agilebits.onepassword7",
+        "com.bitwarden.desktop", "org.keepassxc.keepassxc",
+        "com.dashlane.Dashlane", "com.lastpass.LastPass",
+    ]
+
+    private static func loadExcludedApps() -> Set<String> {
+        if let saved = UserDefaults.standard.stringArray(forKey: "clip.excludedApps") { return Set(saved) }
+        return defaultExcludedApps
+    }
+
+    nonisolated static func shouldIgnore(app: String?, excluded: Set<String>) -> Bool {
+        guard let app, !app.isEmpty else { return false }
+        let lower = app.lowercased()
+        return excluded.contains { $0.lowercased() == lower }
+    }
+
     private static func imagesDefault() -> Bool {
         let d = UserDefaults.standard
         if let chosen = d.object(forKey: "clip.images") as? Bool { return chosen }
@@ -55,10 +97,12 @@ final class ClipboardStore {
     /// With sample data on, made-up items stand in for yours, so a screenshot can't give anything away.
     var items: [ClipItem] { UsageStore.shared.demo ? Self.samples : saved }
     var query = ""
+    var filter: ClipFilter = .all
 
     private var lastChange = NSPasteboard.general.changeCount
     private var skipChange: Int?
     private var timer: Timer?
+    private var lockObservers: [(NotificationCenter, NSObjectProtocol)] = []
     private let limit = 300
 
     /// Pasteboard types that password managers and other apps use to say "don't record this".
@@ -78,17 +122,46 @@ final class ClipboardStore {
     private func begin() {
         load()
         lastChange = NSPasteboard.general.changeCount
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-            MainActor.assumeIsolated { ClipboardStore.shared.poll() }
-        }
+        watch(every: 0.5)
+        observeLocks()
     }
 
-    private func end() { timer?.invalidate(); timer = nil }
+    private func observeLocks() {
+        guard lockObservers.isEmpty else { return }
+        func add(_ center: NotificationCenter, _ name: Notification.Name) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    if ClipboardStore.shared.clearOnLock { ClipboardStore.shared.clearUnpinned() }
+                }
+            }
+            lockObservers.append((center, token))
+        }
+        add(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked"))
+        add(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification)
+    }
+
+    private func watch(every seconds: TimeInterval) {
+        guard timer?.isValid != true || timer?.timeInterval != seconds else { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { _ in
+            MainActor.assumeIsolated { ClipboardStore.shared.poll() }
+        }
+        timer?.tolerance = seconds / 5
+    }
+
+    private func end() {
+        timer?.invalidate(); timer = nil
+        for (c, t) in lockObservers { c.removeObserver(t) }
+        lockObservers.removeAll()
+    }
 
     func ignoreNextChange() { skipChange = NSPasteboard.general.changeCount + 1 }
 
     private func poll() {
+        // Nobody copies much while away from the keyboard, so look less often until they're back.
+        if let any = CGEventType(rawValue: ~0) {
+            watch(every: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) > 60 ? 2 : 0.5)
+        }
         let pb = NSPasteboard.general
         guard pb.changeCount != lastChange else { return }
         lastChange = pb.changeCount
@@ -96,6 +169,7 @@ final class ClipboardStore {
         let types = Set((pb.types ?? []).map(\.rawValue))
         guard types.isDisjoint(with: privateTypes) else { return }
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard !Self.shouldIgnore(app: app, excluded: excludedApps) else { return }
         let raw = pb.string(forType: .string)
         if images, let type = ClipImages.wanted(types: types, text: raw), let data = pb.data(forType: type) {
             Task {
@@ -199,23 +273,23 @@ final class ClipboardStore {
 
     var filtered: [ClipItem] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let list = q.isEmpty ? items : items.filter { $0.matches(q) }
+        let byKind = filter == .all ? items : items.filter { filter.matches($0) }
+        let list = q.isEmpty ? byKind : byKind.filter { $0.matches(q) }
         return list.filter(\.pinned) + list.filter { !$0.pinned }
     }
 }
 
 struct ClipboardView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var clip = ClipboardStore.shared
     @State private var confirmClear = false
+    @State private var showPrivacy = false
 
-    var body: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 16) {
-                SwitchRow(title: "Remember what I copy", detail: "Stored on this Mac. Items from password managers are never saved.", isOn: $clip.enabled)
-                Divider().frame(height: 30).padding(.horizontal, 6)
-                Toggle("Images too", isOn: $clip.images).toggleStyle(.checkbox).font(.system(size: 12)).fixedSize().disabled(!clip.enabled)
-                    .help("Keeps up to \(ClipImages.keep) pictures and screenshots you copy, plus any you pin")
-                Divider().frame(height: 30).padding(.horizontal, 6)
+    private var imagesAndRetention: some View {
+        FlowRow(spacing: 12) {
+            Toggle("Images too", isOn: $clip.images).toggleStyle(.checkbox).font(.system(size: 12)).fixedSize().disabled(!clip.enabled)
+                .help("Keeps up to \(ClipImages.keep) pictures and screenshots you copy, plus any you pin")
+            HStack(spacing: 8) {
                 Text("Keep for").font(.system(size: 12)).foregroundStyle(Ink.o(0.55)).fixedSize()
                 Picker("Keep for", selection: $clip.keepDays) {
                     Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30)
@@ -225,26 +299,88 @@ struct ClipboardView: View {
                 .fixedSize()
                 .disabled(!clip.enabled)
             }
+        }
+    }
+
+    private var actionButtons: some View {
+        FlowRow(spacing: 8) {
+            Button("Paste Anywhere…") { ClipBar.shared.show() }.softButton(compact: true)
+                .help("Opens over any app with \(HotKey.shared.shortcuts[.clipboard]?.text ?? "the shortcut you set in Settings")")
+            Button { showPrivacy.toggle() } label: { Label("Privacy", systemImage: "lock.shield") }
+                .softButton(compact: true)
+                .help("Ignored apps and auto-clear on lock")
+                .popover(isPresented: $showPrivacy) { ClipboardPrivacyPopover() }
+            Button("Clear history") { confirmClear = true }
+                .softButton(compact: true)
+                .disabled(clip.items.allSatisfy(\.pinned))
+                .confirmationDialog("Clear \(clip.items.filter { !$0.pinned }.count) items?", isPresented: $confirmClear) {
+                    Button("Clear History", role: .destructive) { clip.clearUnpinned() }
+                } message: { Text("Pinned items stay. This can't be undone.") }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Group {
+                if narrow {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SwitchRow(title: "Remember what I copy", detail: "Stored on this Mac. Items from password managers are never saved.", isOn: $clip.enabled)
+                        Divider().opacity(0.3)
+                        imagesAndRetention
+                    }
+                } else {
+                    HStack(spacing: 16) {
+                        SwitchRow(title: "Remember what I copy", detail: "Stored on this Mac. Items from password managers are never saved.", isOn: $clip.enabled)
+                        Divider().frame(height: 30).padding(.horizontal, 6)
+                        Toggle("Images too", isOn: $clip.images).toggleStyle(.checkbox).font(.system(size: 12)).fixedSize().disabled(!clip.enabled)
+                            .help("Keeps up to \(ClipImages.keep) pictures and screenshots you copy, plus any you pin")
+                        Divider().frame(height: 30).padding(.horizontal, 6)
+                        Text("Keep for").font(.system(size: 12)).foregroundStyle(Ink.o(0.55)).fixedSize()
+                        Picker("Keep for", selection: $clip.keepDays) {
+                            Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .disabled(!clip.enabled)
+                    }
+                }
+            }
             .glassCard(padding: 18)
 
             if clip.enabled {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(Ink.o(0.5))
-                            TextField("Search \(clip.items.count) items", text: $clip.query).textFieldStyle(.plain)
+                    if narrow {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass").foregroundStyle(Ink.o(0.5))
+                                TextField("Search \(clip.items.count) items", text: $clip.query).textFieldStyle(.plain)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .pillSurface()
+                            actionButtons
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .pillSurface()
-                        Spacer()
-                        Button("Paste Anywhere…") { ClipBar.shared.show() }.softButton(compact: true)
-                            .help("Opens over any app with \(HotKey.shared.shortcuts[.clipboard]?.text ?? "the shortcut you set in Settings")")
-                        Button("Clear history") { confirmClear = true }
-                            .softButton(compact: true)
-                            .disabled(clip.items.allSatisfy(\.pinned))
-                            .confirmationDialog("Clear \(clip.items.filter { !$0.pinned }.count) items?", isPresented: $confirmClear) {
-                                Button("Clear History", role: .destructive) { clip.clearUnpinned() }
-                            } message: { Text("Pinned items stay. This can't be undone.") }
+                    } else {
+                        HStack(spacing: 10) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass").foregroundStyle(Ink.o(0.5))
+                                TextField("Search \(clip.items.count) items", text: $clip.query).textFieldStyle(.plain)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .pillSurface()
+                            Spacer()
+                            actionButtons
+                        }
+                    }
+                    FlowRow(spacing: 6) {
+                        ForEach(ClipFilter.allCases) { f in
+                            let count = f == .all ? clip.items.count : clip.items.filter { f.matches($0) }.count
+                            Button { clip.filter = f } label: {
+                                Text(f == .all || count == 0 ? f.rawValue : "\(f.rawValue) · \(count)")
+                                    .font(.system(size: 11.5, weight: clip.filter == f ? .semibold : .medium))
+                            }
+                            .softButton(compact: true, selected: clip.filter == f)
+                        }
                     }
                     if clip.filtered.isEmpty {
                         VStack(spacing: 8) {
@@ -266,6 +402,73 @@ struct ClipboardView: View {
                         .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+}
+
+private struct ClipboardPrivacyPopover: View {
+    @State private var clip = ClipboardStore.shared
+
+    private var sortedApps: [String] { clip.excludedApps.sorted { name(for: $0).localizedCaseInsensitiveCompare(name(for: $1)) == .orderedAscending } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Clipboard privacy").font(.system(size: 14, weight: .semibold))
+            Toggle("Clear unpinned when Mac locks or sleeps", isOn: $clip.clearOnLock)
+                .toggleStyle(.switch).controlSize(.small).font(.system(size: 12.5))
+            Divider().opacity(0.4)
+            HStack {
+                Text("Ignored apps").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Add App…") { pickApp() }.softButton(compact: true)
+            }
+            Text("Anything copied while one of these apps is in front is skipped, even if the app doesn't mark it private.")
+                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(sortedApps, id: \.self) { id in
+                        HStack(spacing: 8) {
+                            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 18, height: 18)
+                            } else {
+                                Image(systemName: "app.dashed").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 18, height: 18)
+                            }
+                            Text(name(for: id)).font(.system(size: 12)).lineLimit(1)
+                            Spacer()
+                            Button { clip.excludedApps.remove(id) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).help("Stop ignoring \(name(for: id))")
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Ink.o(0.04)))
+                    }
+                }
+            }
+            .frame(maxHeight: 170)
+            if clip.excludedApps != ClipboardStore.defaultExcludedApps {
+                Button("Restore Defaults") { clip.excludedApps = ClipboardStore.defaultExcludedApps }
+                    .softButton(compact: true)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func name(for bundleID: String) -> String {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return url.deletingPathExtension().lastPathComponent
+        }
+        return bundleID
+    }
+
+    private func pickApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Ignore"
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            if let id = Bundle(url: url)?.bundleIdentifier { clip.excludedApps.insert(id) }
         }
     }
 }
@@ -304,6 +507,14 @@ struct ClipRow: View {
                         .buttonStyle(.plain).foregroundStyle(item.pinned ? t.accent : Ink.o(0.5)).help(item.pinned ? "Unpin" : "Pin")
                 }
                 if hover {
+                    if let img = item.image {
+                        Button {
+                            if let loaded = NSImage(contentsOf: ClipImages.url(img)) { ScreenshotModel.shared.loadForBlur(loaded) }
+                        } label: { Image(systemName: "drop.halffull") }.buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Blur sensitive details")
+                        Button {
+                            if let loaded = NSImage(contentsOf: ClipImages.url(img)) { ScreenshotPinStore.shared.pin(loaded) }
+                        } label: { Image(systemName: "pin.square") }.buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Pin on screen")
+                    }
                     if item.isLink, let u = URL(string: item.text) {
                         Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "safari") }.buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Open link")
                     }
@@ -311,7 +522,7 @@ struct ClipRow: View {
                 }
             }
             .font(.system(size: 12))
-            .frame(width: 70, alignment: .trailing)
+            .frame(width: 96, alignment: .trailing)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.o(hover ? 0.07 : 0.035)))
@@ -568,11 +779,12 @@ extension NSColor {
 }
 
 struct ColorPickerView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = ColorPickerModel.shared
 
     var body: some View {
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 VStack(spacing: 16) {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .fill(model.current.map { Color(nsColor: $0) } ?? Ink.o(0.06))
@@ -583,7 +795,7 @@ struct ColorPickerView: View {
                         .accentButton()
                 }
                 .glassCard(padding: 20)
-                .frame(width: 300)
+                .frame(width: narrow ? nil : 300)
 
                 ToolCard("Copy as", symbol: "doc.on.doc") {
                     if let c = model.current {
@@ -592,7 +804,7 @@ struct ColorPickerView: View {
                                 Button { Pasteboard.copy(f.1) } label: {
                                     HStack {
                                         Text(f.0).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.o(0.5)).frame(width: 70, alignment: .leading)
-                                        Text(f.1).font(.system(size: 13, design: .monospaced)).foregroundStyle(Ink.c)
+                                        Text(f.1).font(.system(size: 13, design: .monospaced)).foregroundStyle(Ink.c).lineLimit(1).truncationMode(.middle)
                                         Spacer()
                                         Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(Ink.o(0.4))
                                     }
@@ -609,7 +821,6 @@ struct ColorPickerView: View {
                     }
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             if !model.history.isEmpty {
                 ToolCard("Recent colors", symbol: "clock") {

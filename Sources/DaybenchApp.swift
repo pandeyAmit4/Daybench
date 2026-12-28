@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { UsageStore.shared.live.stop() }
+        TokenScanner.flush()
     }
 }
 
@@ -68,11 +69,15 @@ struct DaybenchApp: App {
         UsageStore.shared.start()
         ToolsStore.shared.start()
         WellnessStore.shared.start()
+        Heartbeat.shared.start()
+        // Opened at login there's no window, and so nothing that would tell us it can't be seen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Motion.shared.updateVisible() }
         ClipboardStore.shared.start()
         TokenStore.shared.start()
         AgentWatch.shared.start()
         UpdateStore.shared.start()
         AudioModel.shared.start()
+        MeetingStore.shared.start()
         InputTweaks.shared.sync()
         Permissions.shared.firstLaunch()
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { HealthModel.shared.weeklyIfDue() }
@@ -90,7 +95,7 @@ struct DaybenchApp: App {
         Window(Brand.name, id: "main") {
             ContentView()
                 .environment(store)
-                .frame(minWidth: 1180, minHeight: 760)
+                .frame(minWidth: 700, minHeight: 600)
         }
         .windowToolbarStyle(.unified)
         .windowBackgroundDragBehavior(.enabled)
@@ -152,9 +157,9 @@ struct MenuBarLabel: View {
             if let s = ToolsStore.shared.session {
                 icon("scope", awake)
                 Text(Fmt.duration(max(0, s.end.timeIntervalSince(ToolsStore.shared.now))))
-            } else if showTime && TokenStore.shared.burn.active {
+            } else if showTime, let rate = TokenStore.shared.menuRate {
                 icon("flame.fill", awake)
-                Text("\(Fmt.tokens(Int(TokenStore.shared.burn.perMinute)))/m")
+                Text("\(Fmt.tokens(Int(rate)))/m")
             } else {
                 icon("circle.dotted.circle", awake)
                 if showTime && store.today.total > 0 { Text(Fmt.duration(store.today.total)) }

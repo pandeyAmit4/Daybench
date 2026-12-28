@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreServices
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct AgentRun: Identifiable, Hashable {
     var id: String             // the log file's path
     var h: AIHarness
     var project: String
+    var cwd: String? = nil
     var state: State
     var started: Date          // when the current turn began, or as far back as we've seen it
     var changed: Date          // last thing logged; for `yourTurn`, when it finished
@@ -80,17 +82,34 @@ enum AgentLog {
         return out
     }
 
-    nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }()
-    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
-    private static func date(_ s: Any?) -> Date? { (s as? String).flatMap { iso.date(from: $0) ?? plain.date(from: $0) } }
+    private static func date(_ s: Any?) -> Date? { (s as? String).flatMap(ISO8601.parse) }
 
     /// Which tool a changed file belongs to, or nil for files that aren't a main session log.
     static func harness(for path: String) -> AIHarness? {
         if path.contains("/.claude/projects/"), path.hasSuffix(".jsonl"), !path.contains("/subagents/") { return .claudeCode }
         if path.contains("/.codex/sessions/"), path.hasSuffix(".jsonl") { return .codex }
         if path.contains("/.copilot/session-state/"), path.hasSuffix("/events.jsonl") { return .copilot }
+        return nil
+    }
+}
+
+/// The Claude app gives each chat an ID of its own, and keeps a small file that says which session log it belongs to.
+enum ClaudeChats {
+    private struct Chat: Decodable { var sessionId: String; var cliSessionId: String? }
+    static let folder = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions")
+
+    /// The link that opens one chat, or nil if it can't be told which one it is.
+    static func link(for session: String, in folder: URL = folder) -> URL? {
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard !session.isEmpty, let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return nil }
+        // The one that just finished was written to last, so look at the newest first.
+        let files = e.compactMap { $0 as? URL }.filter { $0.lastPathComponent.hasPrefix("local_") && $0.pathExtension == "json" }
+            .map { ($0, (try? $0.resourceValues(forKeys: Set(keys)))?.contentModificationDate ?? .distantPast) }.sorted { $0.1 > $1.1 }
+        for (f, _) in files {
+            guard let d = try? Data(contentsOf: f), let c = try? JSONDecoder().decode(Chat.self, from: d), c.cliSessionId == session else { continue }
+            guard c.sessionId.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { return nil }
+            return URL(string: "claude://code/continue?session=\(c.sessionId)")
+        }
         return nil
     }
 }
@@ -181,7 +200,7 @@ final class AgentWatch {
             let folder = r.cwd.map { ($0 as NSString).lastPathComponent } ?? ""
             name = folder.isEmpty || r.cwd == NSHomeDirectory() ? "No project folder" : folder
         }
-        let run = AgentRun(id: path, h: h, project: name, state: r.done ? .yourTurn : .working,
+        let run = AgentRun(id: path, h: h, project: name, cwd: r.cwd, state: r.done ? .yourTurn : .working,
                            started: min(starts[path]!, r.changed), changed: r.changed, desktop: r.desktop)
         if let i = runs.firstIndex(where: { $0.id == path }) { runs[i] = run } else { runs.append(run) }
         return run
@@ -199,7 +218,7 @@ final class AgentWatch {
         guard !lookingAtIt(run) else { return }
         NudgeCenter.shared.post(Nudge(kind: .info, title: "\(run.h.name) is done in \(run.project)",
                                       body: "It worked for \(Fmt.duration(run.took)) and is waiting for you.",
-                                      actions: [NudgeAction(id: "open.agent:\(run.id)", title: run.desktop ? "Open Claude" : "Show Terminal", primary: true),
+                                      actions: [NudgeAction(id: "open.agent:\(run.id)", title: run.desktop ? "Open Chat" : "Show Terminal", primary: true),
                                                 NudgeAction(id: "dismiss", title: "OK")]),
                                 systemID: "agent.\(run.id)")
     }
@@ -218,13 +237,119 @@ final class AgentWatch {
         return run.desktop ? front == Self.claudeApp : Self.terminals.contains(front)
     }
 
-    /// Brings forward the app it's most likely running in. macOS doesn't say which terminal window that is.
+    /// Opens the chat itself when it runs in the Claude app. For terminals and editors, matches the project name
+    /// or working folder against open window titles via Accessibility and raises that window, falling back to the app.
     func open(_ id: String) {
-        let run = runs.first { $0.id == id }
-        let wanted = run?.desktop == true ? [Self.claudeApp] : Self.terminals
+        // A banner can be clicked long after the run left the list, so ask the log again.
+        let existing = runs.first { $0.id == id }
+        let reading = existing == nil ? AgentLog.harness(for: id).flatMap { AgentLog.read(URL(fileURLWithPath: id), $0) } : nil
+        let desktop = existing?.desktop ?? reading?.desktop ?? false
+        if desktop { openClaude(session: ((id as NSString).lastPathComponent as NSString).deletingPathExtension); return }
+
+        let cwd = existing?.cwd ?? reading?.cwd
+        let project = existing?.project ?? cwd.map { ($0 as NSString).lastPathComponent } ?? ""
+        let harness = existing?.h ?? AgentLog.harness(for: id)
         let running = NSWorkspace.shared.runningApplications
-        if let app = wanted.lazy.compactMap({ w in running.first { $0.bundleIdentifier == w } }).first { app.activate() }
-        else { Toast.shared.show("Couldn't find the app it's running in") }
+
+        if AXIsProcessTrusted(), focusMatchingWindow(in: running, project: project, cwd: cwd, harness: harness) {
+            return
+        }
+        guard let app = Self.terminals.lazy.compactMap({ w in running.first { $0.bundleIdentifier == w } }).first, let url = app.bundleURL else {
+            Toast.shared.show("Couldn't find the app it's running in"); return
+        }
+        app.unhide()
+        // Opening it, rather than only bringing it forward, also gives you a window if they were all closed.
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func focusMatchingWindow(in running: [NSRunningApplication], project: String, cwd: String?, harness: AIHarness?) -> Bool {
+        var best: (score: Int, app: NSRunningApplication, window: AXUIElement)?
+        for bundleID in Self.terminals {
+            for app in running where app.bundleIdentifier == bundleID {
+                let ax = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(ax, 0.3)
+                var raw: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &raw) == .success,
+                      let windows = raw as? [AXUIElement] else { continue }
+                for w in windows {
+                    AXUIElementSetMessagingTimeout(w, 0.3)
+                    var tRef: CFTypeRef?, dRef: CFTypeRef?
+                    _ = AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &tRef)
+                    _ = AXUIElementCopyAttributeValue(w, kAXDocumentAttribute as CFString, &dRef)
+                    let title = tRef as? String ?? ""
+                    let doc = dRef as? String
+                    let score = Self.matchScore(title: title, document: doc, project: project, cwd: cwd, harness: harness)
+                    if score > (best?.score ?? 0) { best = (score, app, w) }
+                }
+            }
+        }
+        guard let hit = best else { return false }
+        AXUIElementSetAttributeValue(hit.window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(hit.window, kAXRaiseAction as CFString)
+        hit.app.unhide()
+        hit.app.activate()
+        return true
+    }
+
+    /// Scores how well a terminal or editor window title/document matches an agent's project folder.
+    nonisolated static func matchScore(title: String, document: String?, project: String, cwd: String?, harness: AIHarness? = nil, home: String = NSHomeDirectory()) -> Int {
+        func isNameChar(_ c: Character) -> Bool {
+            c.isLetter || c.isNumber || c == "-" || c == "_" || c == "."
+        }
+        /// `exact` leaves out folders inside it: "~/other" isn't a match for "~".
+        func containsPath(_ haystack: String, _ path: String, exact: Bool) -> Bool {
+            guard !path.isEmpty else { return false }
+            var start = haystack.startIndex
+            while let r = haystack.range(of: path, range: start..<haystack.endIndex) {
+                let leftOK = r.lowerBound == haystack.startIndex || !isNameChar(haystack[haystack.index(before: r.lowerBound)])
+                let rightOK = r.upperBound == haystack.endIndex || !(isNameChar(haystack[r.upperBound]) || (exact && haystack[r.upperBound] == "/"))
+                if leftOK && rightOK { return true }
+                start = r.upperBound
+            }
+            return false
+        }
+
+        let t = title.lowercased()
+        let docPath: String = {
+            guard let document else { return "" }
+            if let u = URL(string: document), u.isFileURL { return u.path.lowercased() }
+            return document.lowercased()
+        }()
+        var score = 0
+        if let cwd, !cwd.isEmpty {
+            let full = cwd.lowercased().hasSuffix("/") && cwd.count > 1 ? String(cwd.lowercased().dropLast()) : cwd.lowercased()
+            let tilde = full.hasPrefix(home.lowercased()) ? "~" + full.dropFirst(home.count) : full
+            // Every other window is somewhere inside your home folder, so for a chat started there only that folder itself counts.
+            let exact = full == home.lowercased() || full == "/"
+            let doc = docPath.count > 1 && docPath.hasSuffix("/") ? String(docPath.dropLast()) : docPath
+            if (!doc.isEmpty && (doc == full || (!exact && doc.hasPrefix(full + "/"))))
+                || containsPath(t, full, exact: exact)
+                || (tilde != full && containsPath(t, tilde, exact: exact)) {
+                score = 100
+            }
+        }
+        let proj = project.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if score == 0, !proj.isEmpty, proj != "no project folder" {
+            let parts = t.split { !isNameChar($0) }
+            if parts.contains(where: { $0 == proj }) {
+                score = 70
+            }
+        }
+        if score > 0, let harness {
+            let hint = switch harness { case .claudeCode: "claude"; case .codex: "codex"; case .copilot: "copilot"; case .antigravity: "antigravity" }
+            if t.contains(hint) { score += 15 }
+        }
+        return score
+    }
+
+    private func openClaude(session: String) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.claudeApp) else { Toast.shared.show("Couldn't find the Claude app"); return }
+        Task {
+            let link = await Task.detached(priority: .userInitiated) { ClaudeChats.link(for: session) }.value
+            let cfg = NSWorkspace.OpenConfiguration()
+            if let link { _ = try? await NSWorkspace.shared.open([link], withApplicationAt: app, configuration: cfg) }
+            else { _ = try? await NSWorkspace.shared.openApplication(at: app, configuration: cfg) }
+        }
     }
 
     private static var demo: [AgentRun] {
@@ -262,7 +387,7 @@ struct AgentList: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(r.desktop ? "Open Claude" : "Show the terminal")
+                    .help(r.desktop ? "Open this chat in Claude" : "Show the terminal")
                 }
             }
         }

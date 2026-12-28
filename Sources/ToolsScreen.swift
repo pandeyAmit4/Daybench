@@ -4,11 +4,10 @@ struct ToolsScreen: View {
     var body: some View {
         VStack(spacing: 18) {
             FocusSessionCard()
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 GoalsCard()
                 RemindersCard()
             }
-            .fixedSize(horizontal: false, vertical: true)
             LimitsCard()
             ExportCard()
         }

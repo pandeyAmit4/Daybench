@@ -20,14 +20,14 @@ This list was put together in December 2026 from r/mac, r/MacOS and r/macapps th
 | 2 | No clipboard history | Maccy, Paste, Raycast | ✅ Clipboard |
 | 3 | Snapping windows with the keyboard | Rectangle, Magnet | ✅ Windows |
 | 4 | "Disk full", and no idea what is using the space | DaisyDisk, GrandPerspective | ✅ Storage |
-| 5 | Uninstalled apps leave junk behind | AppCleaner | ✅ Uninstaller, including apps already removed |
+| 5 | Uninstalled apps leave junk behind | AppCleaner | ✅ Cleaner, including apps already removed |
 | 6 | CPU, memory and network at a glance | Stats, iStat Menus | ✅ System Pulse |
 | 7 | Battery health and cycle count | coconutBattery | ✅ Battery |
 | 8 | Mac won't sleep, battery drains overnight | Terminal (`pmset`) | ✅ Battery (sleep blockers) |
 | 9 | "The disk wasn't ejected because it's in use" | Terminal (`lsof`) | ✅ Disks |
 | 10 | Converting HEIC, resizing images, shrinking PDFs | Permute, ImageOptim | ✅ Converter |
 | 11 | Copying text out of an image or the screen | TextSniper | ✅ Text Grab |
-| 12 | Calendar and time zones in the menu bar | Itsycal, Dato | ✅ World Clock |
+| 12 | Calendar and time zones in the menu bar | Itsycal, Dato | ✅ World Clock, with your next meetings and a Join button |
 | 13 | Switching audio output, connecting AirPods | SoundSource, ToothFairy | ✅ Sound. Connecting AirPods stays in Control Center |
 | 14 | Separate scroll direction for mouse and trackpad | Scroll Reverser, Mos | ✅ Keyboard & Mouse |
 | 15 | "Is my internet slow?" | Speedtest | ✅ Network |
@@ -35,12 +35,15 @@ This list was put together in December 2026 from r/mac, r/MacOS and r/macapps th
 | 17 | Hidden files, path bar, desktop icons, Dock tweaks | TinkerTool, One Switch | ✅ Quick Fixes |
 | 18 | "Port 3000 already in use", stuck processes | Terminal (`lsof`, `kill`) | ✅ Ports |
 | 19 | Too many login items and background agents | LaunchControl, CleanMyMac | ✅ Startup Items |
-| 20 | Messy Downloads folder | Hazel | ✅ Tidy Folders (shows the plan first) |
+| 20 | Messy Downloads folder | Hazel | ✅ Tidy Folders (your own rules, and it shows the plan first) |
 | 21 | Quitting an app by accident with ⌘Q | SlowQuit | ✅ Keyboard & Mouse |
 | 22 | External monitor brightness | MonitorControl | ⏸ Software dimming only (DDC needs private APIs) |
 | 23 | Focus and break timers | Pomodoro apps, Time Out | ✅ Focus + Wellness |
 | 24 | Color picker | ColorSlurp | ✅ Color Picker |
 | 25 | Too many menu bar icons behind the notch | Bartender, Ice | ⏸ Fragile on macOS 26; revisit later |
+| 26 | Hiding private details in a screenshot, or keeping one in view | CleanShot X, Shottr | ✅ Screenshots |
+| 27 | Hunting for the link when a call starts | MeetingBar, Dato | ✅ Join, in the menu bar and command bar |
+| 28 | Old projects full of `node_modules` and build files | npkill, Terminal | ✅ Cleaner |
 
 ## Out of scope
 
@@ -53,7 +56,5 @@ This list was put together in December 2026 from r/mac, r/MacOS and r/macapps th
 ## Next up
 
 1. A notarized download, so it opens without a warning and keeps its permissions between updates. `release.sh` is ready; it needs a paid Apple Developer account.
-2. Tidy rules of your own, and tidying on a schedule.
-3. Calendar events beside World Clock.
-4. Shortcuts app actions, so other automations can use the tools.
-5. Translations.
+2. Tidying on a schedule. Until then, the **Tidy Folder** action in Apple's Shortcuts app can do it.
+3. Translations.

@@ -42,13 +42,15 @@ final class ClipBar: FloatingBar {
 @MainActor @Observable
 final class ClipBarModel {
     var query = ""
+    var filter: ClipFilter = .all
     var selection = 0
-    func reset() { query = ""; selection = 0 }
+    func reset() { query = ""; filter = .all; selection = 0 }
     var results: [ClipItem] {
         let q = query.trimmingCharacters(in: .whitespaces)
         // Newest first while browsing: you usually want the thing from a minute ago. Pins stay findable by typing.
         let all = ClipboardStore.shared.items
-        return Array((q.isEmpty ? all : all.filter { $0.matches(q) }).prefix(60))
+        let byKind = filter == .all ? all : all.filter { filter.matches($0) }
+        return Array((q.isEmpty ? byKind : byKind.filter { $0.matches(q) }).prefix(60))
     }
 }
 
@@ -77,6 +79,16 @@ private struct ClipBarView: View {
                     .onKeyPress(.upArrow) { move(-1, results.count) }
             }
             .padding(.horizontal, 20).padding(.vertical, 15)
+            if clip.enabled {
+                HStack(spacing: 6) {
+                    ForEach(ClipFilter.allCases) { f in
+                        Button(f.rawValue) { model.filter = f; model.selection = 0; scrollTo = 0 }
+                            .softButton(compact: true, selected: model.filter == f)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.bottom, 10)
+            }
             Divider().opacity(0.4)
             if !clip.enabled {
                 VStack(spacing: 12) {
@@ -120,8 +132,15 @@ private struct ClipBarView: View {
             }
         }
         .frame(width: 560, height: 460, alignment: .top)
-        .glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.2 : 0.5)), in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(t.isLight ? 0.5 : 0.14)))
+        .background {
+            if Surface.effectiveGlass {
+                Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.2 : 0.5)), in: shape)
+            } else {
+                shape.fill(t.solidFill).background(shape.fill(t.base))
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.14), lineWidth: t.borderWidth))
         .onKeyPress(.escape) { close(); return .handled }
         .onAppear { focused = true }
         .tint(t.accent)

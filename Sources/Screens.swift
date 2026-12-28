@@ -5,27 +5,27 @@ import AppKit
 
 struct DayScreen: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
 
     var body: some View {
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 DialStage()
                     .frame(maxWidth: .infinity)
-                    .frame(height: 520)
+                    .frame(height: narrow ? 440 : 520)
                 TopAppsCard(apps: store.day.apps, total: store.day.total)
-                    .frame(width: 340, height: 520)
+                    .frame(width: narrow ? nil : 340, height: narrow ? 360 : 520)
             }
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 FocusCard(stats: store.day)
                 SpectrumCard(stats: store.day)
             }
-            .fixedSize(horizontal: false, vertical: true)
             RhythmCard(stats: store.day)
                 .frame(height: 210)
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 InsightsCard(insights: store.insights)
                 if !store.day.websites.isEmpty {
-                    SitesCard(sites: store.day.websites).frame(width: 420, height: 230)
+                    SitesCard(sites: store.day.websites).frame(width: narrow ? nil : 420, height: 230)
                 }
             }
         }
@@ -36,6 +36,7 @@ struct DayScreen: View {
 
 struct WeekScreen: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
 
     var weekStats: DayStats {
         var s = DayStats(day: store.selectedDay)
@@ -60,18 +61,17 @@ struct WeekScreen: View {
     var body: some View {
         let ws = weekStats
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 WeekConstellation(days: store.week, average: store.week.filter { $0.total > 0 }.map(\.total).reduce(0, +) / Double(max(1, store.week.filter { $0.total > 0 }.count)))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 480)
+                    .frame(height: narrow ? 400 : 480)
                 TopAppsCard(apps: store.weekApps, total: ws.total, title: "Week's top apps")
-                    .frame(width: 340, height: 480)
+                    .frame(width: narrow ? nil : 340, height: narrow ? 360 : 480)
             }
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 FocusCard(stats: ws, title: "Week focus")
                 SpectrumCard(stats: ws, title: "Week spectrum")
             }
-            .fixedSize(horizontal: false, vertical: true)
             WeekHeatmap(days: store.week)
                 .frame(height: 210)
         }
@@ -201,63 +201,73 @@ struct MenuBarPanel: View {
     var body: some View {
         let d = store.today
         let t = Theme.current
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                MiniDial(stats: d).frame(width: 74, height: 74)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("TODAY").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(.secondary)
-                    Text(Fmt.duration(d.total)).font(.system(size: 28, weight: .light, design: t.numeralDesign)).monospacedDigit()
-                    Text("Focus \(Int(d.focusScore.rounded())) · deep work \(Fmt.duration(d.deepTime))").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-            if let s = tools.session {
-                HStack(spacing: 10) {
-                    Image(systemName: "scope").foregroundStyle(t.accent)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Focus session").font(.system(size: 12, weight: .semibold))
-                        Text("\(Fmt.duration(max(0, s.end.timeIntervalSince(tools.now)))) left · \(Int(tools.progress.onTrack * 100))% on track")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        MiniDial(stats: d).frame(width: 74, height: 74)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("TODAY").font(.system(size: 10, weight: .bold)).tracking(1.6).foregroundStyle(.secondary)
+                            Text(Fmt.duration(d.total)).font(.system(size: 28, weight: .light, design: t.numeralDesign)).monospacedDigit()
+                            Text("Focus \(Int(d.focusScore.rounded())) · deep work \(Fmt.duration(d.deepTime))").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
                     }
-                    Spacer()
-                    Button("End") { tools.finishSession(completed: false) }.softButton(compact: true)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12).fill(t.accent.opacity(0.1)))
-            } else {
-                HStack(spacing: 6) {
-                    Text("Focus").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    ForEach([25, 50, 90], id: \.self) { m in
-                        Button("\(m)m") { tools.startSession(minutes: m) }.softButton(compact: true)
+                    if let s = tools.session {
+                        HStack(spacing: 10) {
+                            Image(systemName: "scope").foregroundStyle(t.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Focus session").font(.system(size: 12, weight: .semibold))
+                                Text("\(Fmt.duration(max(0, s.end.timeIntervalSince(tools.now)))) left · \(Int(tools.progress.onTrack * 100))% on track")
+                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("End") { tools.finishSession(completed: false) }.softButton(compact: true)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(t.accent.opacity(0.1)))
+                    } else {
+                        HStack(spacing: 6) {
+                            Text("Focus").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                            ForEach([25, 50, 90], id: \.self) { m in
+                                Button("\(m)m") { tools.startSession(minutes: m) }.softButton(compact: true)
+                            }
+                        }
                     }
-                }
-            }
-            if onCall {
-                Label("On a call. Reminders are waiting.", systemImage: "video.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            }
-            MenuWellnessRow()
-            MenuAwakeRow()
-            if !AgentWatch.shared.current.isEmpty {
-                AgentList(limit: 3)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
-            }
-            if TokenStore.shared.burn.active || TokenStore.shared.burn.windowStart != nil {
-                BurnMeterView()
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
-            }
-            VStack(spacing: 8) {
-                ForEach(d.apps.prefix(4)) { a in
-                    HStack(spacing: 8) {
-                        AppIcon(id: a.bundleID, size: 20)
-                        Text(AppCatalog.shared.name(for: a.bundleID)).font(.system(size: 12)).lineLimit(1)
-                        Spacer()
-                        Text(Fmt.duration(a.seconds)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    if onCall {
+                        Label("On a call. Reminders are waiting.", systemImage: "video.fill")
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
+                    MenuNextMeetingRow()
+                    MenuWellnessRow()
+                    MenuAwakeRow()
+                    if !AgentWatch.shared.current.isEmpty {
+                        AgentList(limit: 3)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
+                    }
+                    if TokenStore.shared.burn.active || TokenStore.shared.burn.windowStart != nil {
+                        BurnMeterView()
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
+                    }
+                    VStack(spacing: 8) {
+                        ForEach(d.apps.prefix(4)) { a in
+                            HStack(spacing: 8) {
+                                AppIcon(id: a.bundleID, size: 20)
+                                Text(AppCatalog.shared.name(for: a.bundleID)).font(.system(size: 12)).lineLimit(1)
+                                Spacer()
+                                Text(Fmt.duration(a.seconds)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    MenuPins()
                 }
+                .padding(16)
             }
-            MenuPins()
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.automatic)
+            .frame(maxHeight: 540)
+
             Divider()
             HStack {
                 Button("Open Daybench") {
@@ -270,10 +280,14 @@ struct MenuBarPanel: View {
                 Button("Quit") { NSApp.terminate(nil) }.softButton(compact: true)
                     .help("Quit Daybench completely. To keep it in the menu bar, just close its window.")
             }
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
-        .padding(16)
         .frame(width: 330)
-        .onAppear { store.reloadIfStale(); onCall = CallWatch.shared.isQuiet }
+        .onAppear {
+            store.reloadIfStale()
+            onCall = CallWatch.shared.isQuiet
+            Task { await MeetingStore.shared.refreshUpcoming() }
+        }
         .id(store.themeID)
     }
 }

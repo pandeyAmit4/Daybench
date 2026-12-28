@@ -26,6 +26,12 @@ final class PulseModel {
     var topMemory: [ProcSample] = []
     private var lastTicks: (busy: UInt64, total: UInt64)?
     private var lastNet: (inB: UInt64, outB: UInt64, at: Date)?
+    @ObservationIgnored private var procTask: Task<Void, Never>?
+
+    func stop() {
+        procTask?.cancel()
+        procTask = nil
+    }
 
     var thermal: (String, Color) {
         switch ProcessInfo.processInfo.thermalState {
@@ -52,15 +58,27 @@ final class PulseModel {
         let now = Date()
         if let last = lastNet {
             let dt = max(0.5, now.timeIntervalSince(last.at))
-            netIn.append(Double(n.0 &- last.inB) / dt)
-            netOut.append(Double(n.1 &- last.outB) / dt)
+            netIn.append(Self.netRate(prev: last.inB, cur: n.0, dt: dt))
+            netOut.append(Self.netRate(prev: last.outB, cur: n.1, dt: dt))
             if netIn.count > 60 { netIn.removeFirst(); netOut.removeFirst() }
         }
         lastNet = (n.0, n.1, now)
-        Task {
-            topCPU = await Self.processes(sortFlag: "-r")
-            topMemory = await Self.processes(sortFlag: "-m")
+        guard procTask == nil else { return }
+        procTask = Task {
+            defer { procTask = nil }
+            let cpuList = await Self.processes(sortFlag: "-r")
+            guard !Task.isCancelled else { return }
+            let memList = await Self.processes(sortFlag: "-m")
+            guard !Task.isCancelled else { return }
+            topCPU = cpuList
+            topMemory = memList
         }
+    }
+
+    /// Bytes/sec between two cumulative counters, clamping to 0 if a counter resets or wraps.
+    nonisolated static func netRate(prev: UInt64, cur: UInt64, dt: TimeInterval) -> Double {
+        guard cur >= prev, dt > 0 else { return 0 }
+        return Double(cur - prev) / dt
     }
 
     static func cpuTicks() -> (busy: UInt64, total: UInt64)? {
@@ -89,7 +107,7 @@ final class PulseModel {
         }
         guard r == KERN_SUCCESS else { return 0 }
         let page = Int64(vm_kernel_page_size)
-        let app = Int64(stats.internal_page_count) - Int64(stats.purgeable_count)
+        let app = max(0, Int64(stats.internal_page_count) - Int64(stats.purgeable_count))
         return (app + Int64(stats.wire_count) + Int64(stats.compressor_page_count)) * page
     }
 
@@ -100,18 +118,31 @@ final class PulseModel {
         return Int64(usage.xsu_used)
     }
 
+    /// Reads cumulative non-loopback interface byte counters via NET_RT_IFLIST2.
+    /// Counters can still wrap at 4 GB on macOS, so `netRate` clamps counter drops safely to 0.
     static func netBytes() -> (UInt64, UInt64) {
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return (0, 0) }
-        defer { freeifaddrs(ifaddr) }
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var len = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &len, nil, 0) == 0, len > 0 else { return (0, 0) }
+        var buf = [UInt8](repeating: 0, count: len)
+        guard sysctl(&mib, UInt32(mib.count), &buf, &len, nil, 0) == 0 else { return (0, 0) }
         var inB: UInt64 = 0, outB: UInt64 = 0
-        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let ifa = ptr.pointee
-            guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK), let data = ifa.ifa_data else { continue }
-            let name = String(cString: ifa.ifa_name)
-            guard !name.hasPrefix("lo") else { continue }
-            let d = data.assumingMemoryBound(to: if_data.self).pointee
-            inB += UInt64(d.ifi_ibytes); outB += UInt64(d.ifi_obytes)
+        buf.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset + MemoryLayout<if_msghdr>.size <= len {
+                let hdr = (base + offset).assumingMemoryBound(to: if_msghdr.self).pointee
+                let step = Int(hdr.ifm_msglen)
+                guard step > 0, offset + step <= len else { break }
+                if Int32(hdr.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= len {
+                    let msg = (base + offset).assumingMemoryBound(to: if_msghdr2.self).pointee
+                    if (msg.ifm_flags & IFF_LOOPBACK) == 0 {
+                        inB &+= msg.ifm_data.ifi_ibytes
+                        outB &+= msg.ifm_data.ifi_obytes
+                    }
+                }
+                offset += step
+            }
         }
         return (inB, outB)
     }
@@ -135,7 +166,7 @@ struct PulseView: View {
     var body: some View {
         let t = Theme.current
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 18)], spacing: 18) {
                 meter("CPU", value: "\(Int(((model.cpu.last ?? 0) * 100).rounded()))%", detail: "\(ProcessInfo.processInfo.activeProcessorCount) cores", series: model.cpu, maxValue: 1, color: t.accent)
                 meter("Memory", value: Fmt.bytes(model.memUsed), detail: "of \(Fmt.bytes(model.memTotal))\(model.swapUsed > 0 ? " · swap \(Fmt.bytes(model.swapUsed))" : "")",
                       series: [Double(model.memUsed) / Double(max(model.memTotal, 1))], maxValue: 1, color: Category.work.color, bar: true)
@@ -144,13 +175,12 @@ struct PulseView: View {
                     CardHeader(title: "Temperature", symbol: "thermometer.medium")
                     Text(model.thermal.0).font(.system(size: 22, weight: .regular, design: t.numeralDesign)).foregroundStyle(model.thermal.1)
                     Text("Up \(Fmt.duration(ProcessInfo.processInfo.systemUptime))").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
+                    Spacer(minLength: 0)
                 }
                 .glassCard()
-                .frame(width: 200)
             }
-            .fixedSize(horizontal: false, vertical: true)
 
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 ToolCard("Using the most CPU", symbol: "cpu") {
                     ForEach(model.topCPU) { p in ProcRow(proc: p, value: String(format: "%.0f%%", p.cpu)) }
                 }
@@ -158,7 +188,6 @@ struct PulseView: View {
                     ForEach(model.topMemory) { p in ProcRow(proc: p, value: Fmt.bytes(p.memory)) }
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text("Mac feeling slow? A single app near the top of both lists is usually the cause. Quitting it frees the memory straight away.")
@@ -171,7 +200,8 @@ struct PulseView: View {
             }
         }
         .onAppear { model.sample() }
-        .onReceive(timer) { _ in model.sample() }
+        .onDisappear { model.stop() }
+        .onReceive(timer) { _ in if !Motion.shared.paused { model.sample() } }
     }
 
     private func rate(_ v: Double?) -> String { "\(Fmt.bytes(Int64(v ?? 0)))/s" }
@@ -344,7 +374,7 @@ struct NetworkView: View {
             }
             .glassCard(padding: 24)
 
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 ToolCard("Wi-Fi", symbol: "wifi") {
                     if let w = model.wifi {
                         InfoRow(label: "Network", value: w.ssid ?? "Hidden by macOS")
@@ -372,7 +402,6 @@ struct NetworkView: View {
                     .padding(.top, 4)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { model.refreshInfo() }
     }
@@ -411,8 +440,25 @@ final class PortsModel {
     var loaded = false
     var query = ""
     var stopping: Set<Int32> = []
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
 
-    func load() async {
+    /// Refreshes listening ports without overlapping `lsof` runs.
+    /// `fresh: false` (timer ticks) shares an in-flight scan; `fresh: true` (after stopping a process)
+    /// waits for any in-flight scan and then runs a new one so the result always reflects the stop.
+    func load(fresh: Bool = false) async {
+        while let current = loadTask {
+            await current.value
+            if !fresh { return }
+        }
+        let task = Task {
+            defer { loadTask = nil }
+            await fetch()
+        }
+        loadTask = task
+        await task.value
+    }
+
+    private func fetch() async {
         let out = await Shell.run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]).out
         var list: [ListeningPort] = []
         var pid: Int32 = 0, cmd = ""
@@ -451,7 +497,7 @@ final class PortsModel {
         kill(p.pid, force ? SIGKILL : SIGTERM)
         Task {
             try? await Task.sleep(for: .seconds(1.2))
-            await load()
+            await load(fresh: true)
             stopping.remove(p.pid)
             Toast.shared.show(ports.contains { $0.pid == p.pid } ? "\(p.command) is still running. Try Force stop." : "Port \(p.port) is free")
         }
@@ -506,7 +552,7 @@ struct PortsView: View {
         }
         .glassCard(padding: 20)
         .task { await model.load() }
-        .onReceive(timer) { _ in Task { await model.load() } }
+        .onReceive(timer) { _ in if !Motion.shared.paused { Task { await model.load() } } }
         .confirmationDialog("Stop \(confirm?.command ?? "") on port \(confirm.map { String($0.port) } ?? "")?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { p in
             Button("Stop") { model.stop(p, force: false) }
             Button("Force stop", role: .destructive) { model.stop(p, force: true) }

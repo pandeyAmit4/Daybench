@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct StackScreen: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var stack = StackStore.shared
 
     var body: some View {
@@ -10,26 +11,23 @@ struct StackScreen: View {
             if TokenStore.shared.burn.active || TokenStore.shared.burn.windowStart != nil {
                 BurnMeterView(compact: false).glassCard()
             }
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 TokenToolsCard()
                 TokenBreakdownCard()
             }
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 LoopCard()
-                WorkspacesCard().frame(width: 420)
+                WorkspacesCard().frame(width: narrow ? nil : 420)
             }
-            .frame(height: 262)
-            HStack(alignment: .top, spacing: 18) {
+            .frame(height: narrow ? nil : 262)
+            AdaptiveColumns {
                 StackListCard(kind: .ai)
                 StackListCard(kind: .ide)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 SubscriptionCard()
                 MemoryCard()
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { stack.discover(); stack.startMonitoring(); TokenStore.shared.refresh() }
         .onDisappear { stack.stopMonitoring() }

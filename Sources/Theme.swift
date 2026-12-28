@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// A complete visual treatment: background light, card material, ink and a category palette.
 struct Theme: Identifiable, Equatable {
@@ -152,17 +153,59 @@ struct Theme: Identifiable, Equatable {
     }()
 }
 
+/// Tracks macOS Accessibility display settings (Reduce Transparency and Increase Contrast) live.
+@MainActor @Observable
+final class AccessibilityDisplay {
+    static let shared = AccessibilityDisplay()
+    private(set) var reduceTransparency: Bool
+    private(set) var increaseContrast: Bool
+
+    nonisolated(unsafe) static var reduceTransparencyFlag = false
+    nonisolated(unsafe) static var increaseContrastFlag = false
+
+    private init() {
+        let rt = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let ic = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        reduceTransparency = rt
+        increaseContrast = ic
+        Self.reduceTransparencyFlag = rt
+        Self.increaseContrastFlag = ic
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { AccessibilityDisplay.shared.refresh() }
+        }
+    }
+
+    func refresh() {
+        let rt = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let ic = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        reduceTransparency = rt
+        increaseContrast = ic
+        Self.reduceTransparencyFlag = rt
+        Self.increaseContrastFlag = ic
+    }
+}
+
 /// Shorthand for the current theme's ink at a given strength.
 enum Ink {
     static var c: Color { Theme.current.ink }
-    /// Lifts mid-strength ink (secondary text, labels) for crisper contrast; faint fills stay faint.
-    static func o(_ opacity: Double) -> Color {
-        let lifted: Double
-        if opacity <= 0.2 { lifted = opacity }
+
+    nonisolated static func opacity(_ opacity: Double, highContrast: Bool) -> Double {
+        if highContrast {
+            if opacity <= 0.2 { return min(0.42, max(opacity * 2.2, opacity + 0.12)) }
+            return min(1, opacity + (1 - opacity) * 0.72)
+        }
+        if opacity <= 0.2 { return opacity }
         // Small captions use 0.4 to 0.6, so the middle is lifted most; 1 stays 1.
-        else if opacity >= 0.3 { lifted = opacity + (1 - opacity) * 0.4 }
-        else { let k = (opacity - 0.2) / 0.1; lifted = opacity + (1 - opacity) * 0.4 * k }
-        return Theme.current.ink.opacity(lifted)
+        if opacity >= 0.3 { return opacity + (1 - opacity) * 0.4 }
+        let k = (opacity - 0.2) / 0.1
+        return opacity + (1 - opacity) * 0.4 * k
+    }
+
+    /// Lifts mid-strength ink (secondary text, labels) for crisper contrast; honors macOS Increase Contrast.
+    static func o(_ opacity: Double) -> Color {
+        Theme.current.ink.opacity(Self.opacity(opacity, highContrast: AccessibilityDisplay.increaseContrastFlag))
     }
 }
 
@@ -171,12 +214,27 @@ enum Ink {
 /// Liquid Glass (default) or solid surfaces. Changing it rebuilds the window, like a theme change.
 enum Surface {
     nonisolated(unsafe) static var glass: Bool = UserDefaults.standard.object(forKey: "surface.glass") as? Bool ?? true
+
+    /// Glass is automatically turned off when macOS's Reduce Transparency is on.
+    static var effectiveGlass: Bool { effectiveGlass(preference: glass, reduceTransparency: AccessibilityDisplay.reduceTransparencyFlag) }
+    static var highContrast: Bool { AccessibilityDisplay.increaseContrastFlag }
+
+    nonisolated static func effectiveGlass(preference: Bool, reduceTransparency: Bool) -> Bool {
+        preference && !reduceTransparency
+    }
 }
 
 extension Theme {
     /// Glass is tinted with the theme's own base so text and charts on it keep their contrast.
     /// Kept light so it reads as real glass: the background shows through, text still holds its contrast.
-    var glassTint: Color { isLight ? Color.white.opacity(0.28) : base.opacity(0.26) }
+    var glassTint: Color {
+        let boost = Surface.highContrast ? 0.32 : 0.0
+        return isLight ? Color.white.opacity(min(0.92, 0.28 + boost)) : base.opacity(min(0.92, 0.26 + boost))
+    }
+    /// Card border adjusted for macOS Increase Contrast.
+    var borderStroke: Color { Surface.highContrast ? ink.opacity(isLight ? 0.38 : 0.36) : cardStroke }
+    var borderWidth: CGFloat { Surface.highContrast ? 1.5 : 1 }
+    var solidFill: Color { Surface.highContrast ? (isLight ? .white : base.mix(with: ink, by: 0.06)) : cardFill }
 }
 
 struct ThemeCard: ViewModifier {
@@ -188,16 +246,18 @@ struct ThemeCard: ViewModifier {
         let base = content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-        if Surface.glass {
-            base.glassEffect(.regular.tint(t.glassTint), in: shape)
+        if Surface.effectiveGlass {
+            base
+                .glassEffect(.regular.tint(t.glassTint), in: shape)
+                .overlay(Surface.highContrast ? shape.strokeBorder(t.borderStroke, lineWidth: t.borderWidth) : nil)
         } else {
             base
                 .background(
                     // No live blur here: cards sit over an animated background, and re-blurring it every frame is costly.
-                    shape.fill(t.cardFill)
+                    shape.fill(t.solidFill)
                         .shadow(color: t.cardShadow, radius: 18, y: 8)
                 )
-                .overlay(shape.strokeBorder(t.cardStroke, lineWidth: 1))
+                .overlay(shape.strokeBorder(t.borderStroke, lineWidth: t.borderWidth))
                 .overlay(
                     shape.strokeBorder(LinearGradient(colors: [Ink.o(t.isLight ? 0.0 : 0.07), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
                 )
@@ -211,17 +271,19 @@ struct PillSurface: ViewModifier {
     var glass: Bool
     func body(content: Content) -> some View {
         let t = Theme.current
-        if glass && Surface.glass {
-            content.glassEffect(selected ? .regular.tint(t.accent.opacity(0.35)).interactive() : .regular.tint(t.glassTint).interactive(), in: Capsule())
-        } else if Surface.glass {
+        if glass && Surface.effectiveGlass {
+            content
+                .glassEffect(selected ? .regular.tint(t.accent.opacity(0.35)).interactive() : .regular.tint(t.glassTint).interactive(), in: Capsule())
+                .overlay(Surface.highContrast ? Capsule().strokeBorder(selected ? t.accent : t.borderStroke, lineWidth: t.borderWidth) : nil)
+        } else if Surface.effectiveGlass {
             // Controls inside a glass card get a light fill rather than glass on glass.
             content
                 .background(Capsule().fill(selected ? t.accent.opacity(t.isLight ? 0.18 : 0.22) : Ink.o(t.isLight ? 0.06 : 0.09)))
-                .overlay(Capsule().strokeBorder(selected ? t.accent.opacity(0.55) : Ink.o(0.1), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(selected ? t.accent.opacity(Surface.highContrast ? 0.9 : 0.55) : (Surface.highContrast ? t.borderStroke : Ink.o(0.1)), lineWidth: t.borderWidth))
         } else {
             content
-                .background(Capsule().fill(selected ? t.accent.opacity(t.isLight ? 0.16 : 0.2) : t.cardFill))
-                .overlay(Capsule().strokeBorder(selected ? t.accent.opacity(0.55) : t.cardStroke, lineWidth: 1))
+                .background(Capsule().fill(selected ? t.accent.opacity(t.isLight ? 0.18 : 0.24) : t.solidFill))
+                .overlay(Capsule().strokeBorder(selected ? t.accent.opacity(Surface.highContrast ? 0.9 : 0.55) : t.borderStroke, lineWidth: t.borderWidth))
                 .shadow(color: t.cardShadow.opacity(0.5), radius: 3, y: 1)
         }
     }
@@ -239,12 +301,12 @@ extension View {
 // MARK: - Buttons
 
 extension View {
-    /// Secondary action: Apple's Liquid Glass button (bordered when Solid surfaces are chosen).
+    /// Secondary action: Apple's Liquid Glass button (bordered when Solid surfaces or Reduce Transparency are active).
     /// `selected` shows an on state with the prominent, accent-tinted glass.
     @ViewBuilder
     func softButton(compact: Bool = false, selected: Bool = false, standalone: Bool = false) -> some View {
         let size: ControlSize = compact ? .small : .regular
-        if Surface.glass {
+        if Surface.effectiveGlass {
             if selected {
                 self.buttonStyle(.glassProminent).tint(Theme.current.accent.opacity(0.75)).controlSize(size)
             } else {
@@ -262,7 +324,7 @@ extension View {
     @ViewBuilder
     func accentButton(compact: Bool = false) -> some View {
         let size: ControlSize = compact ? .small : .regular
-        if Surface.glass {
+        if Surface.effectiveGlass {
             self.buttonStyle(.glassProminent).tint(Theme.current.accent).controlSize(size)
         } else {
             self.buttonStyle(.borderedProminent).tint(Theme.current.accent).controlSize(size)

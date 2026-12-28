@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import SQLite3
+import CryptoKit
 
 // MARK: - Model
 
@@ -48,21 +49,73 @@ enum AIHarness: String, Codable, CaseIterable, Sendable {
 
 /// One model request. `input` is new (uncached) prompt tokens; cache reads and writes are kept apart
 /// because tools count them differently and they cost very different amounts.
-struct TokenRecord: Codable, Sendable {
-    var id: String
-    var h: AIHarness
-    var t: Double
-    var model: String
-    var project: String?
-    var input: Int
-    var cacheRead: Int
-    var cacheWrite: Int
-    var output: Int
+/// A month can hold a hundred thousand of these, in several lists at once, so they're shared rather than copied.
+final class TokenRecord: Codable, Sendable {
+    /// The tool and its request ID, boiled down to 16 bytes. Only ever compared.
+    let key: Key
+    let h: AIHarness
+    let t: Double
+    let model: String
+    let project: String?
+    let input: Int
+    let cacheRead: Int
+    let cacheWrite: Int
+    let output: Int
     /// The part of `cacheWrite` kept for an hour, which costs more.
-    var cacheWriteLong: Int? = nil
+    let cacheWriteLong: Int?
     /// Claude's fast mode, at twice the price.
-    var fast: Bool? = nil
+    let fast: Bool?
     var total: Int { input + cacheRead + cacheWrite + output }
+
+    struct Key: Hashable, Sendable {
+        let a: UInt64, b: UInt64
+        init(_ h: AIHarness, _ id: String) {
+            (a, b) = Insecure.MD5.hash(data: Data("\(h.rawValue):\(id)".utf8)).withUnsafeBytes { ($0.loadUnaligned(as: UInt64.self), $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self)) }
+        }
+        init(a: UInt64, b: UInt64) { self.a = a; self.b = b }
+    }
+
+    init(id: String, h: AIHarness, t: Double, model: String, project: String?, input: Int, cacheRead: Int, cacheWrite: Int, output: Int,
+         cacheWriteLong: Int? = nil, fast: Bool? = nil) {
+        key = Key(h, id)
+        self.h = h; self.t = t; self.input = input; self.cacheRead = cacheRead; self.cacheWrite = cacheWrite; self.output = output
+        self.model = Names.shared(model); self.project = project.map(Names.shared)
+        self.cacheWriteLong = cacheWriteLong; self.fast = fast
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, a, b, h, t, model, project, input, cacheRead, cacheWrite, output, cacheWriteLong, fast }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        h = try c.decode(AIHarness.self, forKey: .h)
+        // Caches written before 1.2 hold the whole ID.
+        if let id = try c.decodeIfPresent(String.self, forKey: .id) { key = Key(h, id) }
+        else { key = Key(a: try c.decode(UInt64.self, forKey: .a), b: try c.decode(UInt64.self, forKey: .b)) }
+        t = try c.decode(Double.self, forKey: .t)
+        model = Names.shared(try c.decode(String.self, forKey: .model))
+        project = try c.decodeIfPresent(String.self, forKey: .project).map(Names.shared)
+        input = try c.decode(Int.self, forKey: .input); output = try c.decode(Int.self, forKey: .output)
+        cacheRead = try c.decode(Int.self, forKey: .cacheRead); cacheWrite = try c.decode(Int.self, forKey: .cacheWrite)
+        cacheWriteLong = try c.decodeIfPresent(Int.self, forKey: .cacheWriteLong); fast = try c.decodeIfPresent(Bool.self, forKey: .fast)
+    }
+
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(key.a, forKey: .a); try c.encode(key.b, forKey: .b)
+        try c.encode(h, forKey: .h); try c.encode(t, forKey: .t); try c.encode(model, forKey: .model); try c.encodeIfPresent(project, forKey: .project)
+        try c.encode(input, forKey: .input); try c.encode(cacheRead, forKey: .cacheRead); try c.encode(cacheWrite, forKey: .cacheWrite); try c.encode(output, forKey: .output)
+        try c.encodeIfPresent(cacheWriteLong, forKey: .cacheWriteLong); try c.encodeIfPresent(fast, forKey: .fast)
+    }
+
+    /// The same few models and projects come back in every record: keep each name once.
+    private enum Names {
+        nonisolated(unsafe) private static var known: Set<String> = []
+        private static let lock = NSLock()
+        static func shared(_ s: String) -> String {
+            guard s.utf8.count > 15 else { return s }     // short ones live inside the record itself
+            return lock.withLock { known.insert(s).memberAfterInsert }
+        }
+    }
 }
 
 struct TokenTotals: Sendable {
@@ -107,6 +160,28 @@ final class TokenStore {
     private(set) var plan: ClaudePlan?
     private(set) var burn = BurnState()
     private var timer: Timer?
+    /// Tokens a minute for the menu bar, while an AI tool is busy.
+    private(set) var menuRate: Double?
+
+    /// What the last scan found. Publishing it lays out and draws the whole AI & Code page again, even in a minimized
+    /// window, so it waits here until someone can see it. The menu bar and the alerts don't wait.
+    private struct Latest {
+        var records: [TokenRecord] = [], byDay: [Date: [AIHarness: TokenTotals]] = [:], plan: ClaudePlan?, burn = BurnState()
+        var demo: Bool?          // nil before the first scan
+        var at: Date?
+        var newRecords = false   // not shown yet
+    }
+    @ObservationIgnored private var latest = Latest()
+    @ObservationIgnored private var busy = false
+
+    /// Called after a scan, and when the window comes into view.
+    func showLatest() {
+        guard Motion.shared.visible, latest.at != lastScan else { return }
+        if latest.newRecords { records = latest.records; byDay = latest.byDay; latest.newRecords = false }
+        plan = latest.plan
+        burn = latest.burn
+        lastScan = latest.at
+    }
 
     var harnesses: [AIHarness] { AIHarness.allCases.filter { h in byDay.values.contains { $0[h] != nil } } }
 
@@ -117,45 +192,63 @@ final class TokenStore {
             MainActor.assumeIsolated {
                 let s = TokenStore.shared
                 // Every minute while an AI tool is busy, every five minutes otherwise.
-                let due = s.burn.active || s.lastScan.map { Date().timeIntervalSince($0) >= 290 } ?? true
+                let due = s.latest.burn.active || s.latest.at.map { Date().timeIntervalSince($0) >= 290 } ?? true
                 if due { s.refresh() }
             }
         }
+        timer?.tolerance = 5
     }
 
     func refresh() {
-        guard !scanning else { return }
-        scanning = true
+        guard !busy else { return }
+        busy = true
+        if Motion.shared.visible { scanning = true }
         let demo = UsageStore.shared.demo
+        let have = latest.demo == demo ? latest.records : nil
         Task.detached(priority: .utility) {
             // Sample mode shows made-up projects, so screenshots and demos never reveal real work.
-            let records = demo ? TokenDemo.make() : TokenScanner.run()
+            let new = demo ? TokenDemo.make() : TokenScanner.run(always: have == nil)
+            let byDay = new.map(Self.bucket)
+            let burn = BurnMath.compute(new ?? have ?? [])
             let plan = demo ? nil : TokenScanner.claudePlan()
             await MainActor.run {
                 let store = TokenStore.shared
                 if UsageStore.shared.demo != demo {
                     // Sample data was switched while this scan ran: don't show real projects in it, or the reverse.
-                    store.scanning = false
+                    store.busy = false
                     store.refresh()
                     return
                 }
-                store.records = records
-                store.byDay = Self.bucket(records)
-                store.plan = plan
-                store.burn = BurnMath.compute(records)
-                if !demo { BurnAlerts.check(store.burn); BudgetStore.shared.check(store.totals(on: Date())) }
-                store.lastScan = Date()
-                store.scanning = false
+                // Nothing new: leave them be, so nothing on screen is worked out again.
+                if let new, let byDay { store.latest.records = new; store.latest.byDay = byDay; store.latest.newRecords = true }
+                store.latest.demo = demo
+                store.latest.plan = plan
+                store.latest.burn = burn
+                store.latest.at = Date()
+                store.menuRate = burn.active ? burn.perMinute : nil
+                if !demo {
+                    BurnAlerts.check(burn)
+                    BudgetStore.shared.check((store.latest.byDay[Calendar.current.startOfDay(for: Date())] ?? [:]).values.reduce(TokenTotals(), +))
+                }
+                store.showLatest()
+                store.busy = false
+                if store.scanning { store.scanning = false }
             }
         }
     }
 
-    nonisolated private static func bucket(_ records: [TokenRecord]) -> [Date: [AIHarness: TokenTotals]] {
+    nonisolated static func bucket(_ records: [TokenRecord]) -> [Date: [AIHarness: TokenTotals]] {
         let cal = Calendar.current
         var out: [Date: [AIHarness: TokenTotals]] = [:]
+        // They come in order, so the day is only looked up when it changes.
+        var day = Date.distantPast, from = 0.0, to = 0.0
         for r in records {
-            let d = cal.startOfDay(for: Date(timeIntervalSince1970: r.t))
-            out[d, default: [:]][r.h, default: TokenTotals()].add(r)
+            if r.t < from || r.t >= to {
+                day = cal.startOfDay(for: Date(timeIntervalSince1970: r.t))
+                from = day.timeIntervalSince1970
+                to = cal.date(byAdding: .day, value: 1, to: day)!.timeIntervalSince1970
+            }
+            out[day, default: [:]][r.h, default: TokenTotals()].add(r)
         }
         return out
     }
@@ -221,11 +314,19 @@ final class TokenStore {
     }
 
     /// Busiest hour of the selected day, for "you burn most tokens at…".
-    func peakHour(on day: Date) -> (hour: Int, tokens: Int)? {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: day).timeIntervalSince1970
+    func peakHour(on day: Date, calendar cal: Calendar = .current) -> (hour: Int, tokens: Int)? {
+        Self.peakHour(in: records, on: day, calendar: cal)
+    }
+
+    nonisolated static func peakHour(in records: [TokenRecord], on day: Date, calendar cal: Calendar = .current) -> (hour: Int, tokens: Int)? {
+        let startDate = cal.startOfDay(for: day)
+        guard let endDate = cal.date(byAdding: .day, value: 1, to: startDate) else { return nil }
+        let start = startDate.timeIntervalSince1970, end = endDate.timeIntervalSince1970
         var hours = Array(repeating: 0, count: 24)
-        for r in records where r.t >= start && r.t < start + 86_400 { hours[min(23, Int((r.t - start) / 3600))] += r.output }
+        for r in records where r.t >= start && r.t < end {
+            let h = cal.component(.hour, from: Date(timeIntervalSince1970: r.t))
+            if hours.indices.contains(h) { hours[h] += r.output }
+        }
         guard let m = hours.max(), m > 0, let i = hours.firstIndex(of: m) else { return nil }
         return (i, m)
     }
@@ -266,23 +367,65 @@ enum TokenScanner {
     private static let home = FileManager.default.homeDirectoryForCurrentUser
 
     /// Kept between refreshes so the on-disk cache is only decoded once per launch.
+    private static let stateLock = NSLock()
     nonisolated(unsafe) private static var memory: Cache?
     nonisolated(unsafe) private static var savedAt = Date.distantPast
+    nonisolated(unsafe) private static var unsaved = false
+    nonisolated(unsafe) private static var lookedAt = Date.distantPast
 
-    static func run() -> [TokenRecord] {
+    /// Writes any unsaved scan progress on app exit so the next launch doesn't re-parse recent logs.
+    static func flush() {
+        let toWrite: Cache? = stateLock.withLock {
+            guard unsaved, let m = memory else { return nil }
+            unsaved = false
+            savedAt = Date()
+            return m
+        }
+        if let toWrite, let data = try? JSONEncoder().encode(toWrite) {
+            try? data.write(to: cacheURL, options: .atomic)
+        }
+    }
+
+    /// Every record of the last 30 days, or nil if nothing changed since the last call. `always` returns them anyway.
+    static func run(always: Bool = false) -> [TokenRecord]? {
+        LogChanges.shared.watch(places.map(\.dir.path))
+        let changes = LogChanges.shared.take()
+        let (hasMemory, lastLook) = stateLock.withLock { (memory != nil, lookedAt) }
+        // Now and then look at everything all the same: old records leave the window, and a missed change would stay missed.
+        if hasMemory, let changes, Date().timeIntervalSince(lastLook) < 1800 {
+            let dbs = recentDatabases()
+            if changes.isEmpty, !always, dbs.isEmpty { return nil }
+            return scan(only: changes.union(dbs), always: always)
+        }
+        stateLock.withLock { lookedAt = Date() }
+        return scan(only: nil, always: true)
+    }
+
+    /// A tool can keep its database open while it writes, and macOS may only report that once it's closed. There are few of these.
+    private static func recentDatabases() -> [String] {
+        let since = Date().addingTimeInterval(-86_400).timeIntervalSince1970
+        let files = stateLock.withLock { memory?.files ?? [:] }
+        return files.filter { $0.key.hasSuffix(".db") && $0.value.mtime > since }.map(\.key)
+    }
+
+    private static func scan(only: Set<String>?, always: Bool) -> [TokenRecord]? {
         defer { malloc_zone_pressure_relief(nil, 0) }   // hand the scan's scratch memory back to macOS
         let fm = FileManager.default
-        var cache = memory ?? (try? JSONDecoder().decode(Cache.self, from: Data(contentsOf: cacheURL))) ?? Cache()
+        var cache = stateLock.withLock { memory } ?? (try? JSONDecoder().decode(Cache.self, from: Data(contentsOf: cacheURL))) ?? Cache()
         if cache.version != Cache().version { cache = Cache() }
         var changed = false
         let cutoff = Date().addingTimeInterval(-Double(windowDays) * 86_400)
-        var next = Cache()
+        var next = only == nil ? Cache() : cache
 
-        let copilotCwd = copilotProjects()
-        let agyProjects = antigravityProjects()
+        lazy var copilotCwd = copilotProjects()
+        lazy var agyProjects = antigravityProjects()
 
-        for (url, harness) in candidates() {
+        for (url, harness) in only.map({ $0.compactMap { p in harness(of: p).map { (URL(fileURLWithPath: p), $0) } } }) ?? candidates() {
             let path = url.path
+            if only != nil, !fm.fileExists(atPath: path) {
+                if next.files.removeValue(forKey: path) != nil { changed = true }
+                continue
+            }
             guard let attrs = try? fm.attributesOfItem(atPath: path),
                   let modified = attrs[.modificationDate] as? Date else { continue }
             var size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
@@ -313,37 +456,61 @@ enum TokenScanner {
         }
 
         // Saving is only a head start for the next launch, so a busy session doesn't rewrite the whole cache every minute.
-        if changed || next.files.count != cache.files.count, Date().timeIntervalSince(savedAt) > 600,
-           let data = try? JSONEncoder().encode(next) { try? data.write(to: cacheURL, options: .atomic); savedAt = Date() }
-        memory = next
+        let shouldWrite: Bool = stateLock.withLock {
+            memory = next
+            if changed || next.files.count != cache.files.count { unsaved = true }
+            if unsaved, Date().timeIntervalSince(savedAt) > 600 {
+                savedAt = Date(); unsaved = false
+                return true
+            }
+            return false
+        }
+        if shouldWrite, let data = try? JSONEncoder().encode(next) { try? data.write(to: cacheURL, options: .atomic) }
+        guard changed || always else { return nil }
 
         // One request can be logged many times (Claude Code writes a line per content block, and resumed
         // sessions copy history into a new file). Keep one copy per request, the one with the most output.
-        var best: [String: TokenRecord] = [:]
-        for e in next.files.values {
+        var best: [TokenRecord.Key: TokenRecord] = [:]
+        // In a fixed order, so that of two equal copies it's always the same one that counts.
+        for (_, e) in next.files.sorted(by: { $0.key < $1.key }) {
             for r in e.records where r.t >= cutoff.timeIntervalSince1970 {
-                let key = "\(r.h.rawValue):\(r.id)"
-                if let have = best[key], have.output >= r.output { continue }
-                best[key] = r
+                if let have = best[r.key], have.output >= r.output { continue }
+                best[r.key] = r
             }
         }
         return best.values.sorted { $0.t < $1.t }
     }
 
+    /// Where each tool keeps its logs, and how to tell one.
+    private static let places: [(dir: URL, h: AIHarness, isLog: @Sendable (String) -> Bool)] = [
+        (home.appendingPathComponent(".claude/projects"), .claudeCode, { $0.hasSuffix(".jsonl") }),
+        (home.appendingPathComponent(".codex/sessions"), .codex, { $0.hasSuffix(".jsonl") || $0.hasSuffix(".jsonl.zst") }),
+        (home.appendingPathComponent(".codex/archived_sessions"), .codex, { $0.hasSuffix(".jsonl") || $0.hasSuffix(".jsonl.zst") }),
+        (home.appendingPathComponent(".copilot/session-state"), .copilot, { $0 == "events.jsonl" }),
+        (home.appendingPathComponent(".gemini/antigravity/conversations"), .antigravity, { $0.hasSuffix(".db") }),
+        (home.appendingPathComponent(".gemini/antigravity-cli/conversations"), .antigravity, { $0.hasSuffix(".db") }),
+    ]
+
     private static func candidates() -> [(URL, AIHarness)] {
-        var out: [(URL, AIHarness)] = []
-        func walk(_ dir: URL, _ h: AIHarness, _ match: (String) -> Bool) {
-            guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
-            for case let u as URL in e where match(u.lastPathComponent) { out.append((u, h)) }
+        places.flatMap { p -> [(URL, AIHarness)] in
+            // Followed if it's a link, but every file keeps the path it has from here: changes are reported by that too.
+            let real = URL(fileURLWithPath: LogChanges.resolved(p.dir.path))
+            guard let e = FileManager.default.enumerator(at: real, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
+            var out: [(URL, AIHarness)] = []
+            while let u = e.nextObject() as? URL {
+                guard p.isLog(u.lastPathComponent) else { continue }
+                out.append((URL(fileURLWithPath: p.dir.path + "/" + u.pathComponents.suffix(e.level).joined(separator: "/")), p.h))
+            }
+            return out
         }
-        walk(home.appendingPathComponent(".claude/projects"), .claudeCode) { $0.hasSuffix(".jsonl") }
-        walk(home.appendingPathComponent(".codex/sessions"), .codex) { $0.hasSuffix(".jsonl") || $0.hasSuffix(".jsonl.zst") }
-        walk(home.appendingPathComponent(".codex/archived_sessions"), .codex) { $0.hasSuffix(".jsonl") || $0.hasSuffix(".jsonl.zst") }
-        walk(home.appendingPathComponent(".copilot/session-state"), .copilot) { $0 == "events.jsonl" }
-        for sub in [".gemini/antigravity/conversations", ".gemini/antigravity-cli/conversations"] {
-            walk(home.appendingPathComponent(sub), .antigravity) { $0.hasSuffix(".db") }
-        }
-        return out
+    }
+
+    /// The tool a file is a log of, or nil if it isn't one.
+    static func harness(of path: String) -> AIHarness? {
+        let name = (path as NSString).lastPathComponent
+        guard let p = places.first(where: { path.hasPrefix($0.dir.path + "/") }), p.isLog(name) else { return nil }
+        // The full walk skips hidden files and folders, so this does too.
+        return path.dropFirst(p.dir.path.count).contains("/.") ? nil : p.h
     }
 
     // MARK: JSON lines
@@ -382,18 +549,14 @@ enum TokenScanner {
 
     /// One record per request, the one with the most output.
     private static func merge(_ a: [TokenRecord], _ b: [TokenRecord]) -> [TokenRecord] {
-        var out: [String: TokenRecord] = [:]
-        for r in a + b where (out[r.id]?.output ?? -1) < r.output { out[r.id] = r }
+        var out: [TokenRecord.Key: TokenRecord] = [:]
+        for r in a + b where (out[r.key]?.output ?? -1) < r.output { out[r.key] = r }
         return Array(out.values)
     }
 
-    nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }()
-    nonisolated(unsafe) private static let isoPlain = ISO8601DateFormatter()
     private static func date(_ s: Any?) -> Double? {
         guard let s = s as? String else { return nil }
-        return (iso.date(from: s) ?? isoPlain.date(from: s))?.timeIntervalSince1970
+        return ISO8601.parse(s)?.timeIntervalSince1970
     }
     private static func int(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
     private static func project(_ cwd: String?) -> String? {
@@ -544,7 +707,26 @@ enum TokenScanner {
 
 // MARK: - Tiny readers
 
+/// Thread-safe ISO 8601 timestamp parser (Date.ISO8601FormatStyle is a Sendable value type).
+enum ISO8601 {
+    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let plain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
+    static func parse(_ s: String) -> Date? {
+        (try? fractional.parse(s)) ?? (try? plain.parse(s))
+    }
+}
+
 enum SQLite {
+    /// Builds a SQLite file URI with characters that carry URI meaning percent-encoded.
+    static func uri(path: String, query: String) -> String {
+        let encoded = path
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: "?", with: "%3F")
+            .replacingOccurrences(of: "#", with: "%23")
+        return "file:\(encoded)?\(query)"
+    }
+
     /// Runs a read-only query. Opens the database without taking locks the owning app would notice.
     static func rows(_ path: String, _ sql: String, _ body: (OpaquePointer) -> Void) {
         guard FileManager.default.fileExists(atPath: path) else { return }
@@ -552,7 +734,7 @@ enum SQLite {
         // (SQLite would need to create the -shm). Then read it as an immutable snapshot instead.
         for query in ["mode=ro", "mode=ro&immutable=1"] {
             var db: OpaquePointer?
-            guard sqlite3_open_v2("file:\(path)?\(query)", &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { sqlite3_close(db); continue }
+            guard sqlite3_open_v2(uri(path: path, query: query), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { sqlite3_close(db); continue }
             defer { sqlite3_close(db) }
             sqlite3_busy_timeout(db, 200)
             var stmt: OpaquePointer?

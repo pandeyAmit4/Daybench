@@ -121,47 +121,18 @@ enum LeftoverScanner {
         return id
     }
 
-    /// Every bundle ID of an installed app, plus the IDs of the apps and helpers inside them.
+    /// Every bundle ID of an installed app, plus the IDs of the apps, bundles and helpers inside them.
     static func installedBundleIDs() -> Set<String> {
-        let fm = FileManager.default
-        var ids = Set<String>()
-        // Apps two levels deep too: vendors often install into a folder (/Applications/Cisco/…, ~/Library/Application Support/Figma/…).
-        let roots = ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications", "/Library/Application Support",
-                     NSHomeDirectory() + "/Library/Application Support", "/Library/Google", NSHomeDirectory() + "/Library/Google"]
-        var bundles: [URL] = []
-        for root in roots {
-            let base = URL(fileURLWithPath: root)
-            for name in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
-                let u = base.appendingPathComponent(name)
-                if name.hasSuffix(".app") { bundles.append(u); continue }
-                for inner in (try? fm.contentsOfDirectory(atPath: u.path)) ?? [] {
-                    let v = u.appendingPathComponent(inner)
-                    if inner.hasSuffix(".app") || inner.hasSuffix(".bundle") { bundles.append(v); continue }
-                    for deeper in (try? fm.contentsOfDirectory(atPath: v.path)) ?? [] where deeper.hasSuffix(".app") || deeper.hasSuffix(".bundle") {
-                        bundles.append(v.appendingPathComponent(deeper))
-                    }
-                }
-            }
-        }
-        for url in bundles {
-            if let id = Bundle(url: url)?.bundleIdentifier { ids.insert(id.lowercased()) }
-            // Helpers, login items and extensions inside the bundle.
-            for sub in ["Contents/Library/LoginItems", "Contents/PlugIns", "Contents/Frameworks", "Contents/Helpers", "Contents/Library/LaunchServices"] {
-                for inner in (try? fm.contentsOfDirectory(atPath: url.appendingPathComponent(sub).path)) ?? [] {
-                    if let id = Bundle(url: url.appendingPathComponent(sub).appendingPathComponent(inner))?.bundleIdentifier { ids.insert(id.lowercased()) }
-                }
-            }
-        }
-        ids.formUnion(nestedBundleIDs())
+        var ids = nestedBundleIDs()
         for app in NSWorkspace.shared.runningApplications { if let id = app.bundleIdentifier { ids.insert(id.lowercased()) } }
         return ids
     }
 
-    /// Apps, extensions and services at any depth. Some sit far inside another app, such as the sign-in service in
-    /// Microsoft's Company Portal, and keep their data under an ID of their own.
-    static func nestedBundleIDs(_ roots: [String] = ["/Applications", NSHomeDirectory() + "/Applications", "/Library", NSHomeDirectory() + "/Library/Application Support",
-                                                     NSHomeDirectory() + "/Library/Google", "/opt/homebrew/Cellar", "/opt/homebrew/Caskroom", "/usr/local"]) -> Set<String> {
-        let kinds = ["app", "appex", "xpc", "systemextension", "prefPane", "saver", "qlgenerator", "component", "plugin"].flatMap { ["-o", "-name", "*." + $0] }.dropFirst()
+    /// Apps, frameworks, bundles, extensions and services at any depth, in a single parallel pass per root.
+    static func nestedBundleIDs(_ roots: [String] = ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications", "/Library",
+                                                     NSHomeDirectory() + "/Library/Application Support", NSHomeDirectory() + "/Library/Google",
+                                                     "/opt/homebrew/Cellar", "/opt/homebrew/Caskroom", "/usr/local"]) -> Set<String> {
+        let kinds = ["app", "framework", "bundle", "appex", "xpc", "systemextension", "prefPane", "saver", "qlgenerator", "component", "plugin"].flatMap { ["-o", "-name", "*." + $0] }.dropFirst()
         // Folders that are large and never hold an app.
         let skipped = ["-path", "/Library/Developer"] + ["node_modules", "*.lproj", "Headers", "_CodeSignature"].flatMap { ["-o", "-name", $0] }
         let places = roots.filter { FileManager.default.fileExists(atPath: $0) }
@@ -177,12 +148,20 @@ enum LeftoverScanner {
             guard (try? p.run()) != nil else { return }
             let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             p.waitUntilExit()
-            let ids = Set(out.split(separator: "\0").compactMap {
-                (NSDictionary(contentsOfFile: $0 + "/Contents/Info.plist")?["CFBundleIdentifier"] as? String)?.lowercased()
-            })
+            let ids = Set(out.split(separator: "\0").compactMap { bundleIdentifier(at: String($0)) })
             lock.withLock { found[i] = ids }
         }
         return found.reduce(into: Set()) { $0.formUnion($1) }
+    }
+
+    /// Reads CFBundleIdentifier from standard app/plugin/framework plist locations without caching NSBundle instances.
+    static func bundleIdentifier(at path: String) -> String? {
+        for rel in ["Contents/Info.plist", "Resources/Info.plist", "Versions/Current/Resources/Info.plist", "Versions/A/Resources/Info.plist", "Info.plist"] {
+            if let id = NSDictionary(contentsOfFile: path + "/" + rel)?["CFBundleIdentifier"] as? String, !id.isEmpty {
+                return id.lowercased()
+            }
+        }
+        return nil
     }
 
     /// Kept when any installed app's ID and this one share the first three parts (com.vendor.product),
@@ -287,6 +266,10 @@ struct LeftoversView: View {
                         }
                         Spacer()
                         Text(Fmt.bytes(g.size)).font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.o(0.7))
+                        if let first = g.items.first {
+                            Button { FilePreview.shared.toggle(first.url) } label: { Image(systemName: "eye") }
+                                .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Quick Look (Space)")
+                        }
                         Button { NSWorkspace.shared.activateFileViewerSelecting(g.items.map(\.url)) } label: { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
                         if removable {
@@ -295,6 +278,7 @@ struct LeftoversView: View {
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.035)))
+                    .onHover { inside in if inside, let first = g.items.first { CleanerStore.shared.point(at: first.url) } }
                 }
             }
         }

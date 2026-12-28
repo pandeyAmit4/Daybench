@@ -93,6 +93,7 @@ struct WorldClockView: View {
                     Text("Drag along any day to compare another time. Bright hours are 9 to 6, a good moment to call.")
                         .font(.system(size: 11.5)).foregroundStyle(Ink.o(0.55))
                 }
+                UpcomingMeetingsCard()
                 ToolCard("Add a city", symbol: "plus") {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(Ink.o(0.5))

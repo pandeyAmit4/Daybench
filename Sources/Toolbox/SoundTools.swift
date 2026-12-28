@@ -164,7 +164,7 @@ struct SoundView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 side(.output, "Sound plays through", "speaker.wave.2")
                 side(.input, "Microphone", "mic")
             }

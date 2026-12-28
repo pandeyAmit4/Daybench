@@ -34,6 +34,24 @@ enum CommandCatalog {
         c.append(BarCommand(id: "settings", title: "Settings", subtitle: "Daybench", symbol: "gearshape", tint: .gray, keywords: "preferences options permissions") {
             NudgeCenter.openMain?(); store.openSettings()
         })
+        c.append(BarCommand(id: "settings.export", title: "Export settings", subtitle: "Backup themes, shortcuts, limits and rules", symbol: "square.and.arrow.up", tint: .gray, keywords: "backup json preferences") {
+            SettingsBackup.exportWithPanel()
+        })
+        c.append(BarCommand(id: "settings.import", title: "Import settings", subtitle: "Restore Daybench settings from a backup file", symbol: "square.and.arrow.down", tint: .gray, keywords: "restore json preferences") {
+            SettingsBackup.importWithPanel()
+        })
+
+        // Next meeting with a call link
+        if let m = MeetingStore.shared.nextMeeting, m.joinURL != nil,
+           m.start.timeIntervalSinceNow <= 2 * 3600 {
+            let name = m.title.isEmpty ? "next meeting" : m.title
+            c.append(BarCommand(id: "meeting.join", title: "Join \(name)",
+                                subtitle: "Next meeting · \(MeetingRules.countdown(for: m, now: Date()))",
+                                symbol: "video.fill", tint: Category.connect.color,
+                                keywords: "join call meeting zoom meet teams webex facetime next") {
+                MeetingStore.shared.join(m)
+            })
+        }
 
         // Keep awake
         for (label, secs) in KeepAwake.durations {
@@ -75,6 +93,20 @@ enum CommandCatalog {
         c.append(BarCommand(id: "grab", title: "Grab text from screen", subtitle: "Text Grab", symbol: "text.viewfinder", tint: ToolID.textGrab.tint, keywords: "ocr copy") {
             TextGrabModel.shared.grabFromScreen()
         })
+        c.append(BarCommand(id: "shot.blur", title: "Blur a screenshot", subtitle: "Capture an area to redact sensitive details", symbol: "drop.halffull", tint: ToolID.screenshots.tint, keywords: "screenshot redact pixelate hide") {
+            ScreenshotModel.shared.captureForBlur()
+        })
+        c.append(BarCommand(id: "shot.pin", title: "Pin a screenshot", subtitle: "Capture an area and keep it floating on screen", symbol: "pin.fill", tint: ToolID.screenshots.tint, keywords: "screenshot float overlay cleanshot") {
+            ScreenshotPinStore.shared.captureAndPin()
+        })
+        c.append(BarCommand(id: "shot.pinClipboard", title: "Pin copied screenshot", subtitle: "Float the image currently on your clipboard", symbol: "pin", tint: ToolID.screenshots.tint, keywords: "screenshot clipboard float") {
+            ScreenshotPinStore.shared.pinFromClipboard()
+        })
+        if !ScreenshotPinStore.shared.pins.isEmpty {
+            c.append(BarCommand(id: "shot.closePins", title: "Close all pinned screenshots", subtitle: "\(ScreenshotPinStore.shared.pins.count) open", symbol: "xmark.circle", tint: ToolID.screenshots.tint, keywords: "unpin close float") {
+                ScreenshotPinStore.shared.closeAll()
+            })
+        }
         c.append(BarCommand(id: "color", title: "Pick a color on screen", subtitle: "Color Picker", symbol: "eyedropper.halffull", tint: ToolID.colorPicker.tint, keywords: "hex eyedropper") {
             ColorPickerModel.shared.pick()
         })
@@ -92,6 +124,12 @@ enum CommandCatalog {
 
         c.append(BarCommand(id: "clip.paste", title: "Paste from clipboard history", subtitle: "Clipboard", symbol: "list.clipboard.fill", tint: ToolID.clipboard.tint, keywords: "copied old maccy") {
             ClipBar.shared.show()
+        })
+        c.append(BarCommand(id: "clip.cleanLink", title: "Clean link on clipboard", subtitle: "Removes tracking parameters from a copied URL", symbol: "link.badge.plus", tint: ToolID.clipboard.tint, keywords: "url strip tracking utm fbclid gclid share") {
+            let raw = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let res = LinkCleaner.clean(raw) else { Toast.shared.show("No link on the clipboard"); return }
+            if res.removed == 0 { Toast.shared.show("That link has no tracking parameters"); return }
+            Pasteboard.copy(res.url, toast: "Removed \(res.removed) tracking parameter\(res.removed == 1 ? "" : "s") and copied")
         })
 
         // Windows and sound
@@ -154,6 +192,17 @@ enum CommandCatalog {
         if let v = Calc.evaluate(q) {
             let text = Calc.text(v)
             out.append(BarCommand(id: "calc", title: "= \(text)", subtitle: "↩ copies it", symbol: "equal", tint: .gray) { Pasteboard.copy(Calc.plain(v), toast: "\(text) copied") })
+        }
+        if let u = UnitConvert.evaluate(q) {
+            out.append(BarCommand(id: "unit", title: "= \(u.display)", subtitle: "↩ copies it", symbol: "arrow.left.arrow.right", tint: Theme.current.accent) {
+                Pasteboard.copy(u.copy, toast: "\(u.display) copied")
+            })
+        }
+        if let cleaned = LinkCleaner.clean(q.trimmingCharacters(in: .whitespacesAndNewlines)), cleaned.removed > 0 {
+            out.append(BarCommand(id: "clean.url", title: "Clean link (remove \(cleaned.removed) tracker\(cleaned.removed == 1 ? "" : "s"))",
+                                  subtitle: cleaned.url, symbol: "link", tint: ToolID.clipboard.tint) {
+                Pasteboard.copy(cleaned.url, toast: "Clean link copied")
+            })
         }
         if words.contains("port") || words.first == "kill", let port = Int(last), (1...65_535).contains(port) {
             out.append(BarCommand(id: "port.\(port)", title: "Stop what's running on port \(port)", subtitle: "Ports", symbol: "xmark.octagon",
@@ -356,8 +405,15 @@ struct CommandBarView: View {
             .frame(height: results.isEmpty ? 90 : min(358, CGFloat(results.count) * 47.5 + 14))
         }
         .frame(width: 660)
-        .glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.2 : 0.5)), in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(t.isLight ? 0.5 : 0.14)))
+        .background {
+            if Surface.effectiveGlass {
+                Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.2 : 0.5)), in: shape)
+            } else {
+                shape.fill(t.solidFill).background(shape.fill(t.base))
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.14), lineWidth: t.borderWidth))
         .onKeyPress(.escape) { close(); return .handled }
         .onAppear { focused = true }
         .tint(t.accent)
@@ -448,5 +504,189 @@ enum Calc {
             while i < s.count, s[i].isNumber || s[i] == "." { i += 1 }
             return Double(String(s[start..<i]))
         }
+    }
+}
+
+// MARK: - Unit conversion
+
+/// Offline unit conversions in the command bar: "120 lb to kg", "72 f in c", "24 px to rem", "500 mb to gb".
+enum UnitConvert {
+    private enum Dim { case temp, length, weight, volume, data, speed, css }
+    private struct Unit { var dim: Dim; var scale: Double; var label: String }
+
+    private static let units: [String: [Unit]] = {
+        var m: [String: [Unit]] = [:]
+        func add(_ names: [String], _ dim: Dim, _ scale: Double, _ label: String) {
+            let u = Unit(dim: dim, scale: scale, label: label)
+            for n in names { m[n, default: []].append(u) }
+        }
+        // Temperature (scale unused; handled explicitly)
+        add(["c", "°c", "celsius", "centigrade"], .temp, 1, "°C")
+        add(["f", "°f", "fahrenheit"], .temp, 2, "°F")
+        add(["k", "kelvin"], .temp, 3, "K")
+        // Length (base: meters)
+        add(["mm", "millimeter", "millimeters", "millimetre", "millimetres"], .length, 0.001, "mm")
+        add(["cm", "centimeter", "centimeters", "centimetre", "centimetres"], .length, 0.01, "cm")
+        add(["m", "meter", "meters", "metre", "metres"], .length, 1, "m")
+        add(["km", "kilometer", "kilometers", "kilometre", "kilometres"], .length, 1000, "km")
+        add(["in", "inch", "inches"], .length, 0.0254, "in")
+        add(["ft", "foot", "feet"], .length, 0.3048, "ft")
+        add(["yd", "yard", "yards"], .length, 0.9144, "yd")
+        add(["mi", "mile", "miles"], .length, 1609.344, "mi")
+        // Weight (base: grams)
+        add(["mg", "milligram", "milligrams"], .weight, 0.001, "mg")
+        add(["g", "gram", "grams"], .weight, 1, "g")
+        add(["kg", "kilogram", "kilograms", "kilo", "kilos"], .weight, 1000, "kg")
+        add(["oz", "ounce", "ounces"], .weight, 28.349523125, "oz")
+        add(["lb", "lbs", "pound", "pounds"], .weight, 453.59237, "lb")
+        add(["st", "stone", "stones"], .weight, 6350.29318, "st")
+        // Volume (base: milliliters)
+        add(["ml", "milliliter", "milliliters", "millilitre", "millilitres"], .volume, 1, "ml")
+        add(["cl", "centiliter", "centiliters"], .volume, 10, "cl")
+        add(["l", "liter", "liters", "litre", "litres"], .volume, 1000, "L")
+        add(["tsp", "teaspoon", "teaspoons"], .volume, 4.92892159375, "tsp")
+        add(["tbsp", "tablespoon", "tablespoons"], .volume, 14.78676478125, "tbsp")
+        add(["floz", "fl oz"], .volume, 29.5735295625, "fl oz")
+        add(["cup", "cups"], .volume, 236.5882365, "cups")
+        add(["pt", "pint", "pints"], .volume, 473.176473, "pt")
+        add(["qt", "quart", "quarts"], .volume, 946.352946, "qt")
+        add(["gal", "gallon", "gallons"], .volume, 3785.411784, "gal")
+        // Data (base: bytes)
+        add(["b", "byte", "bytes"], .data, 1, "B")
+        add(["kb"], .data, 1_000, "KB")
+        add(["mb"], .data, 1_000_000, "MB")
+        add(["gb"], .data, 1_000_000_000, "GB")
+        add(["tb"], .data, 1_000_000_000_000, "TB")
+        add(["kib"], .data, 1024, "KiB")
+        add(["mib"], .data, 1_048_576, "MiB")
+        add(["gib"], .data, 1_073_741_824, "GiB")
+        add(["tib"], .data, 1_099_511_627_776, "TiB")
+        // Speed (base: m/s)
+        add(["m/s", "mps"], .speed, 1, "m/s")
+        add(["km/h", "kmh", "kph"], .speed, 1000.0 / 3600.0, "km/h")
+        add(["mph"], .speed, 1609.344 / 3600.0, "mph")
+        add(["kt", "kts", "knot", "knots"], .speed, 1852.0 / 3600.0, "kt")
+        // CSS (base: px at 16px root)
+        add(["px"], .css, 1, "px")
+        add(["rem", "em"], .css, 16, "rem")
+        add(["pt"], .css, 4.0 / 3.0, "pt")
+        return m
+    }()
+
+    private static let regex = try? NSRegularExpression(pattern: #"^(-?\d[\d.,]*)\s*([a-z°/]+(?:\s+oz)?)\s+(?:to|in|->|→)\s+([a-z°/]+(?:\s+oz)?)$"#)
+    private static let commaThousands = try? NSRegularExpression(pattern: #"^-?\d{1,3}(?:,\d{3})+$"#)
+    private static let dotThousands = try? NSRegularExpression(pattern: #"^-?\d{1,3}(?:\.\d{3})+$"#)
+
+    /// Parses numbers with either English thousands separators (`1,000` / `1,234.5`) or European decimal commas (`12,5`).
+    /// `1,000` can be either, so where you live decides, as in `Calc`. `0,125` is always a decimal.
+    static func parseNumber(_ raw: String, commaIsDecimal: Bool = Locale.current.decimalSeparator == ",") -> Double? {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return nil }
+        let hasComma = s.contains(","), hasDot = s.contains(".")
+        let normalized: String
+        if hasComma && hasDot {
+            if (s.lastIndex(of: ",") ?? s.startIndex) > (s.lastIndex(of: ".") ?? s.startIndex) {
+                normalized = s.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            } else {
+                normalized = s.replacingOccurrences(of: ",", with: "")
+            }
+        } else if hasComma {
+            let ns = s as NSString
+            let single = s.filter { $0 == "," }.count == 1
+            let decimal = single && (commaIsDecimal || s.hasPrefix("0,") || s.hasPrefix("-0,"))
+            if !decimal, commaThousands?.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) != nil {
+                normalized = s.replacingOccurrences(of: ",", with: "")
+            } else if single {
+                normalized = s.replacingOccurrences(of: ",", with: ".")
+            } else {
+                return nil
+            }
+        } else if hasDot {
+            let ns = s as NSString
+            if s.filter({ $0 == "." }).count > 1 {
+                guard dotThousands?.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) != nil else { return nil }
+                normalized = s.replacingOccurrences(of: ".", with: "")
+            } else {
+                normalized = s
+            }
+        } else {
+            normalized = s
+        }
+        guard let v = Double(normalized), v.isFinite else { return nil }
+        return v
+    }
+
+    static func evaluate(_ query: String, locale: Locale = .current) -> (display: String, copy: String)? {
+        let s = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // "<number> <from> (to|in|->|→) <to>"
+        let ns = s as NSString
+        guard let m = regex?.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges == 4 else { return nil }
+        guard let v = parseNumber(ns.substring(with: m.range(at: 1)), commaIsDecimal: locale.decimalSeparator == ",") else { return nil }
+        let fromKey = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespaces)
+        let toKey = ns.substring(with: m.range(at: 3)).trimmingCharacters(in: .whitespaces)
+        guard let fromList = units[fromKey], let toList = units[toKey] else { return nil }
+        var matched: (Unit, Unit)?
+        outer: for f in fromList {
+            for t in toList where f.dim == t.dim && f.label != t.label {
+                matched = (f, t); break outer
+            }
+        }
+        guard let (from, to) = matched else { return nil }
+        let result: Double
+        if from.dim == .temp {
+            let celsius: Double = switch from.scale {
+            case 1: v
+            case 2: (v - 32) * 5 / 9
+            default: v - 273.15
+            }
+            result = switch to.scale {
+            case 1: celsius
+            case 2: celsius * 9 / 5 + 32
+            default: celsius + 273.15
+            }
+        } else {
+            result = v * from.scale / to.scale
+        }
+        guard result.isFinite else { return nil }
+        let formatted = result.formatted(.number.locale(locale).precision(.fractionLength(0...2)))
+        let plain = result.formatted(.number.locale(locale).precision(.fractionLength(0...4)).grouping(.never))
+        let display = "\(formatted) \(to.label)"
+        return (display, "\(plain) \(to.label)")
+    }
+}
+
+// MARK: - Link cleaner
+
+/// Strips common tracking query parameters (utm_*, fbclid, gclid, si, etc.) from an HTTP(S) URL.
+enum LinkCleaner {
+    private static let exact: Set<String> = [
+        "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "yclid",
+        "mc_cid", "mc_eid", "igshid", "igsh", "si", "ref_src", "ref_url",
+        "spm", "mkt_tok", "vero_id", "oly_enc_id", "oly_anon_id", "trk",
+        "trackingid", "ncid", "sr_share", "share_id", "rb_clickid", "wickedid",
+    ]
+    private static let prefixes = ["utm_", "mtm_", "pk_", "hsa_", "_hs", "icid"]
+
+    static func clean(_ raw: String) -> (url: String, removed: Int)? {
+        guard var comp = URLComponents(string: raw),
+              let scheme = comp.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = comp.host?.lowercased(), !host.isEmpty else { return nil }
+        guard let items = comp.percentEncodedQueryItems, !items.isEmpty else { return (raw, 0) }
+        var kept: [URLQueryItem] = []
+        var removed = 0
+        let isX = host == "x.com" || host.hasSuffix(".x.com") || host == "twitter.com" || host.hasSuffix(".twitter.com")
+        let isYT = host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be"
+        for item in items {
+            let k = (item.name.removingPercentEncoding ?? item.name).lowercased()
+            let strip = exact.contains(k)
+                || prefixes.contains { k.hasPrefix($0) }
+                || (isX && (k == "s" || k == "t"))
+                || (isYT && (k == "feature" || k == "pp"))
+            if strip { removed += 1 } else { kept.append(item) }
+        }
+        guard removed > 0 else { return (raw, 0) }
+        comp.percentEncodedQueryItems = kept.isEmpty ? nil : kept
+        guard let out = comp.string else { return nil }
+        return (out, removed)
     }
 }

@@ -71,6 +71,8 @@ struct Nudge: Identifiable {
     var body: String
     var actions: [NudgeAction] = []
     var detail: String? = nil     // e.g. a stretch symbol, or "3/8"
+    /// What clicking the card itself does: the same as its "Open…" button, if it has one.
+    var clickAction: String { actions.first { $0.primary && $0.id.hasPrefix("open.") }?.id ?? "open" }
 }
 
 enum NudgeStyle: String, CaseIterable, Codable {
@@ -105,6 +107,9 @@ final class NudgeCardModel {
     var hovering = false
     var elapsed: Double = 0
     let lifetime: Double = 16
+    /// Non-nil while running the inline 20-second eye rest right inside the reminder card.
+    var eyeCountdown: Double? = nil
+    let eyeDuration: Double = 20
 }
 
 @MainActor
@@ -122,6 +127,7 @@ final class NudgeCenter {
     private var hosting: NSHostingView<NudgeCardView>?
     private var queue: [Nudge] = []
     private var timer: Timer?
+    private var eyeTimer: Timer?
 
     private init() {
         style = NudgeStyle(rawValue: UserDefaults.standard.string(forKey: "nudgeStyle") ?? "") ?? .inApp
@@ -155,25 +161,6 @@ final class NudgeCenter {
         for h in waiting { post(h.nudge, systemID: h.systemID) }
     }
 
-    func preview(_ kind: NudgeKind = .water) {
-        let w = WellnessStore.shared
-        let n: Nudge
-        switch kind {
-        case .stretch:
-            let (r, why) = w.suggestion()
-            n = Nudge(kind: .stretch, title: "Stretch: \(r.name)", body: why,
-                      actions: [.init(id: "stretch.start:\(r.id)", title: "Start · \(Fmt.duration(TimeInterval(r.seconds)))", primary: true), .init(id: "snooze.10", title: "In 10 min")],
-                      detail: r.stretches.first?.symbol)
-        case .eyes:
-            n = Nudge(kind: .eyes, title: "Give your eyes 20 seconds", body: "Look at something about 6 m (20 ft) away and blink slowly.",
-                      actions: [.init(id: "eyes.start", title: "Guide me", primary: true), .init(id: "eyes.done", title: "Done")])
-        default:
-            n = Nudge(kind: .water, title: "Time for some water", body: "\(w.glassesToday) of \(w.settings.waterGoal) glasses so far. A few sips now keeps your focus up.",
-                      actions: [.init(id: "water.log", title: "I drank a glass", primary: true), .init(id: "snooze.15", title: "In 15 min")])
-        }
-        post(n, systemID: "preview-\(Int(Date().timeIntervalSince1970))", answering: true)
-    }
-
     // MARK: Card
 
     private func enqueue(_ n: Nudge) {
@@ -202,6 +189,8 @@ final class NudgeCenter {
 
     private func present(_ n: Nudge) {
         let p = ensurePanel()
+        eyeTimer?.invalidate(); eyeTimer = nil
+        model.eyeCountdown = nil
         model.nudge = n
         model.elapsed = 0
         model.shown = false
@@ -242,12 +231,51 @@ final class NudgeCenter {
         guard !dismissing else { return }
         dismissing = true
         timer?.invalidate(); timer = nil
+        eyeTimer?.invalidate(); eyeTimer = nil
         withAnimation(.easeIn(duration: 0.28)) { model.shown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
             self.dismissing = false
+            self.model.eyeCountdown = nil
             self.model.nudge = nil
             self.panel?.orderOut(nil)
             if !self.queue.isEmpty { self.present(self.queue.removeFirst()) }
+        }
+    }
+
+    /// Runs the 20-second 20-20-20 eye rest directly inside the reminder card so no extra window pops open.
+    func startInlineEyeRest() {
+        guard !dismissing else {   // a card is sliding out, and would take the countdown with it
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.startInlineEyeRest() }
+            return
+        }
+        queue.removeAll { $0.kind == .eyes }   // it's being answered now
+        if model.nudge?.kind != .eyes {
+            if let waiting = model.nudge { queue.insert(waiting, at: 0) }   // comes back afterwards
+            let n = Nudge(kind: .eyes, title: "Look 20 feet away",
+                          body: "Relax your gaze and blink slowly. A soft chime plays when 20 seconds are up.",
+                          actions: [.init(id: "dismiss", title: "Cancel")])
+            present(n)
+        }
+        timer?.invalidate(); timer = nil
+        eyeTimer?.invalidate(); eyeTimer = nil
+        model.eyeCountdown = model.eyeDuration
+        // From the clock, not by counting ticks: macOS slows the timers of an app that isn't in front.
+        let end = Date().addingTimeInterval(model.eyeDuration)
+        eyeTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let c = NudgeCenter.shared
+                guard c.model.eyeCountdown != nil else { c.eyeTimer?.invalidate(); c.eyeTimer = nil; return }
+                let next = max(0, end.timeIntervalSinceNow)
+                c.model.eyeCountdown = next
+                if next <= 0 {
+                    c.eyeTimer?.invalidate(); c.eyeTimer = nil
+                    WellnessStore.shared.eyesDone()
+                    if let s = NSSound(named: "Glass") { s.volume = 0.35; s.play() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                        if c.model.eyeCountdown == 0 { c.dismiss() }
+                    }
+                }
+            }
         }
     }
 
@@ -260,7 +288,9 @@ final class NudgeCenter {
         case "snooze.10": w.snooze(kind, minutes: 10)
         case "snooze.15": w.snooze(kind, minutes: 15)
         case "eyes.done": w.eyesDone()
-        case "eyes.start": w.startRoutine(StretchLibrary.routine("eye-rest")!)
+        case "eyes.start":
+            startInlineEyeRest()
+            return
         case let a where a.hasPrefix("stretch.start"):
             let id = a.split(separator: ":").dropFirst().first.map(String.init) ?? (userInfo["routine"] as? String) ?? "desk-reset"
             w.startRoutine(StretchLibrary.routine(id) ?? StretchLibrary.routines[0])
@@ -277,6 +307,8 @@ final class NudgeCenter {
         case "open.health":
             NudgeCenter.openMain?()
             ToolboxStore.shared.show(.health)
+        case UNNotificationDefaultActionIdentifier where (userInfo["open"] as? String)?.hasPrefix("open.") == true:
+            return perform(userInfo["open"] as! String, kind: kind)
         case "open", UNNotificationDefaultActionIdentifier:
             openApp(for: kind)
         default: break
@@ -304,7 +336,7 @@ final class NudgeCenter {
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "water", actions: [UNNotificationAction(identifier: "water.log", title: "I drank a glass"), snooze15], intentIdentifiers: []),
             UNNotificationCategory(identifier: "stretch", actions: [UNNotificationAction(identifier: "stretch.start", title: "Start the stretch", options: [.foreground]), snooze10], intentIdentifiers: []),
-            UNNotificationCategory(identifier: "eyes", actions: [UNNotificationAction(identifier: "eyes.start", title: "Guide me", options: [.foreground]),
+            UNNotificationCategory(identifier: "eyes", actions: [UNNotificationAction(identifier: "eyes.start", title: "Start 20s"),
                                                                  UNNotificationAction(identifier: "eyes.done", title: "Done")], intentIdentifiers: []),
             UNNotificationCategory(identifier: "limit.over", actions: [UNNotificationAction(identifier: "limit.extend", title: "15 more minutes")], intentIdentifiers: []),
         ])
@@ -326,6 +358,7 @@ final class NudgeCenter {
             content.categoryIdentifier = "limit.over"
             content.userInfo = ["limit": String(a.id.dropFirst("limit.extend:".count))]
         }
+        if n.clickAction != "open" { content.userInfo["open"] = n.clickAction }
         if let att = attachment(for: n) { content.attachments = [att] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
@@ -360,7 +393,7 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         let cat = response.notification.request.content.categoryIdentifier
         let info = response.notification.request.content.userInfo
         var details: [String: String] = [:]
-        for k in ["routine", "limit"] { if let v = info[k] as? String { details[k] = v } }
+        for k in ["routine", "limit", "open"] { if let v = info[k] as? String { details[k] = v } }
         let passed = details
         Task { @MainActor in
             let kind = NudgeKind(rawValue: cat.split(separator: ".").first.map(String.init) ?? cat) ?? .info
@@ -391,11 +424,16 @@ struct NudgeCardView: View {
     private func card(_ n: Nudge, _ t: Theme) -> some View {
         let tint = n.kind.tint
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let eyeLeft = model.eyeCountdown
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                NudgeArt(kind: n.kind, detail: n.detail, size: 54, animated: true, ring: false)
-                    .background(Circle().fill(t.base.opacity(t.isLight ? 0.55 : 0.5)))   // keeps the figure clear over anything
-                    .overlay(TimeLeftRing(model: model, tint: tint))
+                if let left = eyeLeft {
+                    EyeCountdownBadge(remaining: left, total: model.eyeDuration, tint: tint)
+                } else {
+                    NudgeArt(kind: n.kind, detail: n.detail, size: 54, animated: true, ring: false)
+                        .background(Circle().fill(t.base.opacity(t.isLight ? 0.55 : 0.5)))   // keeps the figure clear over anything
+                        .overlay(TimeLeftRing(model: model, tint: tint))
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         Text(Brand.name).foregroundStyle(Ink.o(0.8))
@@ -406,19 +444,38 @@ struct NudgeCardView: View {
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .padding(.trailing, 26)
-                    Text(n.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Ink.c)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(n.body)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Ink.o(0.75))
-                        .lineSpacing(1.5)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let left = eyeLeft {
+                        Text(left > 0 ? "Look 20 feet away" : "Eyes rested")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Ink.c)
+                        Text(left > 0 ? "Relax your gaze and blink slowly. A soft chime plays when 20 seconds are up."
+                                      : "Logged for today. Back to your screen whenever you're ready.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Ink.o(0.75))
+                            .lineSpacing(1.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(n.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Ink.c)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(n.body)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Ink.o(0.75))
+                            .lineSpacing(1.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !n.actions.isEmpty {
+            if let left = eyeLeft {
+                if left > 0 {
+                    HStack(spacing: 8) {
+                        Button("Cancel") { NudgeCenter.shared.dismiss() }
+                            .buttonStyle(NudgeButtonStyle(tint: nil))
+                    }
+                }
+            } else if !n.actions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(n.actions, id: \.self) { a in
                         Button(a.title) { NudgeCenter.shared.perform(a.id, kind: n.kind) }
@@ -446,7 +503,41 @@ struct NudgeCardView: View {
         .modifier(NudgeSurface(shape: shape, tint: tint))
         .contentShape(shape)
         .onHover { model.hovering = $0 }
-        .onTapGesture { NudgeCenter.shared.perform("open", kind: n.kind) }
+        .onTapGesture { if eyeLeft == nil { NudgeCenter.shared.perform(n.clickAction, kind: n.kind) } }
+    }
+}
+
+/// 20-second ring drawn inside the reminder card while an inline eye rest is running.
+private struct EyeCountdownBadge: View {
+    var remaining: Double
+    var total: Double
+    var tint: Color
+
+    var body: some View {
+        let t = Theme.current
+        let progress = max(0, min(1, 1 - remaining / max(total, 1)))
+        ZStack {
+            Circle().fill(t.base.opacity(t.isLight ? 0.55 : 0.5))
+            Circle().stroke(Ink.o(0.12), lineWidth: 3).padding(2)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(2)
+                .animation(.linear(duration: 0.1), value: remaining)
+            if remaining > 0 {
+                Text("\(Int(ceil(remaining)))")
+                    .font(.system(size: 18, weight: .semibold, design: t.numeralDesign))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.c)
+                    .contentTransition(.numericText(countsDown: true))
+            } else {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+        }
+        .frame(width: 54, height: 54)
     }
 }
 
@@ -461,18 +552,18 @@ private struct NudgeSurface: ViewModifier {
         let edge = LinearGradient(colors: [.white.opacity(t.isLight ? 0.7 : 0.28), .white.opacity(t.isLight ? 0.25 : 0.06)], startPoint: .top, endPoint: .bottom)
         // The kind's color glows softly from behind the artwork instead of outlining the card.
         let glow = RadialGradient(colors: [tint.opacity(t.isLight ? 0.14 : 0.18), .clear], center: UnitPoint(x: 0.1, y: 0.2), startRadius: 0, endRadius: 210)
-        if Surface.glass {
+        if Surface.effectiveGlass {
             content
                 .background(shape.fill(glow))
                 // macOS limits how dark tinted glass gets, so over a white page the text needs this too.
                 .background(shape.fill(t.base.opacity(t.isLight ? 0.35 : 0.42)))
                 .glassEffect(.regular.tint(t.base.opacity(0.5)), in: shape)
-                .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(Surface.highContrast ? AnyShapeStyle(t.borderStroke) : AnyShapeStyle(edge), lineWidth: t.borderWidth).allowsHitTesting(false))
         } else {
             content
                 .background(shape.fill(glow))
                 .background(shape.fill(t.base.mix(with: t.ink, by: t.isLight ? 0 : 0.07)).shadow(color: .black.opacity(t.isLight ? 0.18 : 0.45), radius: 16, y: 8))
-                .overlay(shape.strokeBorder(t.cardStroke, lineWidth: 1).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(t.borderStroke, lineWidth: t.borderWidth).allowsHitTesting(false))
         }
     }
 }

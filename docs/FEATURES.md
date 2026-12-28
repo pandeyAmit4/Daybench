@@ -33,7 +33,7 @@ Switch between them at the top of Today and Week. **Save as default** keeps your
 - **Tokens** by tool, project and model, split into new input, cache reads, cache writes and output. Requests that appear in more than one log are counted once. Covers the last 30 days.
 - **Estimated cost:** what those tokens would cost at the public API prices of Anthropic and OpenAI, including cheaper cache reads, long-context rates and fast mode. The prices are in `Sources/TokenCost.swift`, last checked in December 2026. Antigravity and models without a known price are left out, never counted as free. On a subscription it's a measure of use, not your bill.
 - **Daily budget:** in dollars or tokens. The suggestions come from your own last two weeks. You get a card at 80% and at 100%, once each a day. Daybench can't stop your AI tools.
-- **Your turn:** when Claude Code, Codex or Copilot CLI finishes after working for 2 minutes or more, you get a card that opens the app it probably runs in. macOS doesn't say which window that is, so with two terminals open it can pick the wrong one. Change the minimum, or turn it off, from the bell on the Agents card.
+- **Your turn:** when Claude Code, Codex or Copilot CLI finishes after working for 2 minutes or more, you get a card. For a chat in the Claude app, clicking it opens that exact chat. For a terminal or editor, with Accessibility enabled Daybench matches the project folder against open window titles to raise the exact window, falling back to the app if none matches. Change the minimum, or turn it off, from the bell on the Agents card.
 - **AI burn:** tokens per minute over the last 10 minutes, and which sessions are running. It refreshes every minute while a tool is busy, and every five minutes otherwise.
 - **Claude window:** an estimate. It assumes a 5-hour window that opens on the hour of your first request. Daybench can't see Anthropic's own limits, or use on other devices.
 - **Runaway warning:** a session that has run for 45 minutes without a 5-minute pause, at 4 or more requests a minute.
@@ -64,11 +64,12 @@ A card with your screen time, focus score, longest run, AI tokens and top apps. 
 
 ### Wellness
 
-- **Water:** glasses against a daily goal, with reminders.
-- **Stretches:** 15 of them in 5 routines, shown by an animated figure in time with the countdown. Reminders follow active time, and five minutes away resets the clock. If the break reminder in Focus is on too, you get one card, not two.
-- **Eyes:** 20-20-20 breaks.
+- **Water:** click the glass or **Add a glass** to log against a daily goal, with Undo and a 7-day history strip. Reminder schedule, goal and glass size sit behind the **⚙** button.
+- **Stretches:** 15 stretches in 5 routines, plus **Where are you tight?** chips to build a targeted reset on the spot, shown by an animated figure in time with the countdown. Reminders follow active time, and five minutes away resets the clock. If the break reminder in Focus is on too, you get one card, not two. The full 15-stretch browser stays tucked behind **Browse 15 stretches**.
+- **Eyes:** inline 20-20-20 countdown (20 seconds) right on the Wellness page and inside the eye reminder card, with a soft chime when done.
+- **Breathe:** inline 1-minute calm breathing reset (five 4-4-4 cycles: breathe in, hold, breathe out).
 
-Reminders appear as cards with buttons, as macOS banners, or both.
+Reminders appear as cards with buttons, as macOS banners, or both (configured in Settings → Reminders).
 
 ### Quiet during calls
 
@@ -88,14 +89,15 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 | **Windows** | Halves, thirds, quarters, full, centered, next display, and put it back. Press left, right or center again to step through a half, two thirds and a third. Off until you turn it on. Needs Accessibility |
 | **Sound** | Switch output and input, set the volume, and keep your chosen microphone when headphones connect |
 | **Keyboard & Mouse** | ⌘Q has to be pressed twice, and the mouse wheel can scroll the other way from the trackpad. Both are off at first. The Magic Mouse counts as a trackpad. Needs Accessibility |
-| **World Clock** | Drag along a day to compare another time everywhere, then copy the times. Pin it to see the clocks in the menu bar |
+| **World Clock** | Drag along a day to compare another time everywhere, then copy the times. Shows your upcoming calendar meetings with a **Join** button once Calendar is connected. Pin it to see the clocks in the menu bar |
 | **Battery** | Charge, health, cycles, temperature, charger, and which apps are stopping sleep |
-| **Clipboard** | Text and pictures, with search and pins. Off by default. Keeps up to 60 pictures, plus the ones you pin. Skips items marked concealed or transient. See [Paste from history](#paste-from-history) |
+| **Clipboard** | Text and pictures, with search, filter chips (All, Text, Images, Links, Pinned), one-click **Blur** and **Pin** on copied images, and pins. Off by default. Keeps up to 60 pictures, plus the ones you pin. Skips items marked concealed or transient, ignores chosen apps (password managers and Keychain by default), and can clear unpinned items when your Mac locks or sleeps. See [Paste from history](#paste-from-history) |
+| **Screenshots** | Blur or pixelate sensitive details by dragging boxes on a screenshot, or pin a screenshot as a floating always-on-top window while you work (double-click to toggle opacity) |
 | **Text Grab** | From a selected area, a copied screenshot or an image file. Uses Apple's Vision on your Mac |
 | **Color Picker** | HEX, RGB, HSL, SwiftUI and Tailwind |
 | **Storage** | Space by folder, large files, old downloads |
 | **Cleaner** | See below |
-| **Tidy Folders** | Sorts loose files into Images, Documents, Audio & Video, Installers & Archives and Other. You see the plan first. Folders, new files and unfinished downloads stay put, nothing is overwritten, and you can undo it later |
+| **Tidy Folders** | Sorts loose files using your own custom rules first (by name or extension, to a subfolder or any chosen folder), then into Images, Documents, Audio & Video, Installers & Archives and Other. You see the plan first. Folders, new files and unfinished downloads stay put, nothing is overwritten, and you can undo it later |
 | **Converter** | Images to JPEG, PNG or HEIC, with a size limit; smaller PDFs; videos to MP4. The original stays, and location and camera details are left out |
 | **Startup Items** | Every helper that starts at login or with your Mac, and which ones belong to apps that are gone. It marks those that only run when needed. Switching one off is remembered by macOS and can be undone. Ones for the whole Mac need your password |
 | **Disks** | Eject one or all, and see what's using a disk that won't eject |
@@ -110,7 +112,7 @@ Nebula Drift, Late Keys, Night Bells, Soft Rain and Brown Noise. They're generat
 
 Five tabs, each showing what it found. Tick several rows, or a whole list with **Select All**, and remove them together from the bar at the bottom. It starts pinned to the sidebar.
 
-**Remove apps** lists your apps with their size. Sort them by size, or by when you last opened them. Pick one and it finds the settings, caches and helpers stored under the app's own ID or name, and shows them all before anything moves. It also knows where the main browsers and editors based on VS Code keep profiles and extensions; those start unticked. A few apps keep files in other places too. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
+**Remove apps** lists your apps with their size, including the files each one keeps (a "…" means those are still being added up). Sort them by size, or by when you last opened them. Pick one and it finds the settings, caches and helpers stored under the app's own ID or name, and shows them all before anything moves. It also knows where the main browsers and editors based on VS Code keep profiles and extensions; those start unticked. A few apps keep files in other places too. Apps from the App Store or an administrator's installer need your password. Daybench says so, and offers to move the app with a macOS password prompt or show it in Finder.
 
 **Leftovers** has these lists:
 
@@ -131,9 +133,10 @@ It's cautious by design:
 - *Installers:* disk images, packages and zipped apps in Downloads and on the Desktop. **Select Suggested** ticks one if its app is installed and newer than the download, or if it's a package or zipped app over a month old. An unknown disk image is never suggested, because it could hold your own files.
 - *Downloads you never open:* anything else in Downloads not opened for 90 days.
 
-**Large files** has three:
+**Large files** has four lists (press **Space** on any row to preview it in Quick Look):
 
 - *Large files:* everything in your home folder over the size you pick. Your Library, and files inside photo, music and video libraries and virtual machines, are left out.
+- *Old project folders:* `node_modules`, Rust `target` and Python `.venv`/`venv` folders in projects you haven't touched for at least 30 days (adjustable from 14 to 90 days). Projects with newer changes, or too many files to check, are left out.
 - *AI models from Hugging Face:* each model and dataset in `~/.cache/huggingface`, with its size and last known use. macOS doesn't record every use, so the date can be too early. Models can share files; one that another model uses stays. Files left by models that are already gone are listed too.
 - *Hidden folders:* other folders over 250 MB that Finder doesn't show, such as downloaded packages. Only folders in `~/.cache` and `~/.npm` can be removed here, because tools can download them again. **Select All** skips caches Daybench doesn't recognize, so look inside those first. The rest can hold settings or history.
 
@@ -163,9 +166,14 @@ A score out of 100 from storage, memory, busy processes, startup items, time sin
 | `focus 40` | Start a 40-minute focus session |
 | `kill port 3000` | Stop what's listening on that port |
 | `grab text`, `pick a color` | Start that tool |
+| `blur a screenshot`, `pin a screenshot` | Capture an area to blur or float on screen (or `pin copied screenshot`) |
+| `export settings`, `import settings` | Back up or restore Daybench preferences as JSON |
 | `eject all` | Eject every external disk |
 | `left half`, `center`, `next display` | Move the window you're using |
 | `18% of 240`, `(12+7)*3` | Work it out. <kbd>↩</kbd> copies the answer |
+| `120 lb to kg`, `72 f in c`, `24 px to rem` | Convert units offline. <kbd>↩</kbd> copies the answer |
+| `clean link` or paste a URL | Strip tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.) and copy the clean link |
+| `join` | Open the call link for your next meeting |
 | the name of a speaker or microphone | Switch to it |
 | `flush dns`, `restart finder` | Run that fix |
 | any page or tool name | Open it |
@@ -180,6 +188,18 @@ In many keyboard layouts <kbd>⌥</kbd> <kbd>Space</kbd> types a non-breaking sp
 
 <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> opens what you copied over the app you're in. Type to search, then press <kbd>↩</kbd> to paste, <kbd>⌥</kbd> <kbd>↩</kbd> to only copy, or <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> to paste that one right away. Pasting needs Accessibility. Without it, your pick is copied and you press <kbd>⌘</kbd> <kbd>V</kbd>.
 
+## Apple Shortcuts
+
+Daybench exposes native actions to macOS **Shortcuts** (App Intents): Keep Mac Awake, Let Mac Sleep, Start/End Focus Session, Play/Pause Ambient Music, Log a Glass of Water, Get Today's Screen Time, Join Next Meeting, Tidy Folder (including your custom Tidy rules), Clean Tracking Link, Pin Screenshot and Grab Text from Screen.
+
+## Settings backup
+
+Settings → Data & Access includes **Export…** and **Import…** to back up or move your Daybench preferences (theme, surfaces, pinned tools, shortcuts, focus limits, wellness schedule, custom Tidy rules, world clock cities, workspaces and clipboard privacy settings) as JSON. Clipboard history and usage logs are never exported.
+
+## Active now strip
+
+When Keep Awake, a focus session, ambient music, active AI agents, pinned screenshots or call quiet mode are running, a compact **Active now** strip appears below the page header with one-click jump and stop controls. When nothing is running, it stays hidden.
+
 ## New versions
 
 Daybench asks GitHub once a day for the newest version number. When there's a new one, you get one card, and a line at the bottom of the sidebar that opens the download page. It never installs anything by itself. The switch and **Check Now** are in Settings → About.
@@ -190,4 +210,4 @@ Closing the window leaves Daybench in the menu bar without a Dock icon. The pane
 
 ## Appearance
 
-Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid. Backgrounds are still pictures, to save battery.
+Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid, and automatically switch to solid when macOS **Reduce Transparency** is enabled, with crisper text and borders when **Increase Contrast** is on. Backgrounds are still pictures, to save battery.

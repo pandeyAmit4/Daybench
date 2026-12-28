@@ -108,6 +108,53 @@ final class SQLiteDB {
     }
 }
 
+/// Caches SQLite query results by file + WAL size/mtime so unchanged databases aren't copied to /tmp every minute.
+final class SQLiteCache: @unchecked Sendable {
+    static let shared = SQLiteCache()
+
+    struct Stamp: Equatable {
+        var size: Int64
+        var modified: Date
+        var walSize: Int64
+        var walModified: Date?
+    }
+
+    private struct Entry {
+        var stamp: Stamp
+        var range: DateInterval
+        var batch: UsageBatch
+        var status: SourceStatus
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    static func stamp(for path: String) -> Stamp? {
+        let fm = FileManager.default
+        guard let a = try? fm.attributesOfItem(atPath: path),
+              let mod = a[.modificationDate] as? Date else { return nil }
+        let size = (a[.size] as? NSNumber)?.int64Value ?? 0
+        let wal = try? fm.attributesOfItem(atPath: path + "-wal")
+        let walSize = (wal?[.size] as? NSNumber)?.int64Value ?? 0
+        let walMod = wal?[.modificationDate] as? Date
+        return Stamp(size: size, modified: mod, walSize: walSize, walModified: walMod)
+    }
+
+    func get(_ path: String, stamp: Stamp, covering range: DateInterval) -> (UsageBatch, SourceStatus)? {
+        lock.withLock {
+            guard let e = entries[path], e.stamp == stamp,
+                  e.range.start <= range.start, e.range.end >= range.end else { return nil }
+            return (e.batch, e.status)
+        }
+    }
+
+    func set(_ path: String, stamp: Stamp, range: DateInterval, batch: UsageBatch, status: SourceStatus) {
+        lock.withLock {
+            entries[path] = Entry(stamp: stamp, range: range, batch: batch, status: status)
+        }
+    }
+}
+
 protocol UsageSource: Sendable {
     var kind: SourceKind { get }
     func load(_ range: DateInterval) -> (UsageBatch, SourceStatus)
@@ -119,7 +166,8 @@ protocol UsageSource: Sendable {
 struct ScreenTimeSource: UsageSource {
     let kind = SourceKind.screenTime
 
-    static var candidatePaths: [String] {
+    /// Where macOS keeps these doesn't change while Daybench runs.
+    static let candidatePaths: [String] = {
         let base = AccessProbe.darwinUserDir + "com.apple.ScreenTimeAgent/Store/"
         var paths = [base + "RMAdminStore-Local.sqlite", base + "RMAdminStore-Cloud.sqlite"]
         // Look around for other layouts macOS versions have used.
@@ -139,7 +187,7 @@ struct ScreenTimeSource: UsageSource {
             }
         }
         return paths
-    }
+    }()
 
     func load(_ range: DateInterval) -> (UsageBatch, SourceStatus) {
         var sawDenied = false
@@ -149,9 +197,16 @@ struct ScreenTimeSource: UsageSource {
             case .missing: continue
             case .ok: break
             }
+            let stamp = SQLiteCache.stamp(for: path)
+            if let stamp, let cached = SQLiteCache.shared.get(path, stamp: stamp, covering: range) {
+                if !cached.0.apps.isEmpty { return cached }
+                continue
+            }
             do {
                 let batch = try read(path, range)
-                if !batch.apps.isEmpty { return (batch, .ready(batch.apps.count)) }
+                let status: SourceStatus = batch.apps.isEmpty ? .empty : .ready(batch.apps.count)
+                if let stamp { SQLiteCache.shared.set(path, stamp: stamp, range: range, batch: batch, status: status) }
+                if !batch.apps.isEmpty { return (batch, status) }
             } catch {
                 return (UsageBatch(), .failed("\(error)"))
             }
@@ -233,6 +288,10 @@ struct KnowledgeSource: UsageSource {
         case .missing: return (UsageBatch(), .missing)
         case .ok: break
         }
+        let stamp = SQLiteCache.stamp(for: Self.path)
+        if let stamp, let cached = SQLiteCache.shared.get(Self.path, stamp: stamp, covering: range) {
+            return cached
+        }
         do {
             let db = try SQLiteDB(copying: Self.path)
             guard db.tables().contains("ZOBJECT") else { return (UsageBatch(), .empty) }
@@ -254,7 +313,9 @@ struct KnowledgeSource: UsageSource {
                 batch.apps.append(UsageSlice(bundleID: bundle, start: Date(timeIntervalSinceReferenceDate: s),
                                              duration: min(e - s, 4 * 3600), precise: true, device: nil))
             }
-            return (batch, batch.apps.isEmpty ? .empty : .ready(batch.apps.count))
+            let status: SourceStatus = batch.apps.isEmpty ? .empty : .ready(batch.apps.count)
+            if let stamp { SQLiteCache.shared.set(Self.path, stamp: stamp, range: range, batch: batch, status: status) }
+            return (batch, status)
         } catch {
             return (UsageBatch(), .failed("\(error)"))
         }
@@ -344,6 +405,36 @@ enum BiomeReader {
         return (Event(time: t, bundle: id, start: f == 1), p - start)
     }
 
+    private static let parsed = Parsed()
+
+    /// Remembers what was in each file. macOS only adds to the newest one, so weeks of older ones needn't be read again.
+    final class Parsed: @unchecked Sendable {
+        private struct Entry { var size: Int64; var modified: Date; var lo: Double; var events: [Event] }
+        private var entries: [String: Entry] = [:]
+        private var names: [String: String] = [:]
+        private let lock = NSLock()
+
+        func events(_ path: String, size: Int64?, modified: Date?, layout: Layout, lo: Double, hi: Double) -> [Event] {
+            lock.lock(); defer { lock.unlock() }
+            if let e = entries[path], e.size == size, e.modified == modified, e.lo <= lo { return e.events.filter { $0.time > lo && $0.time < hi } }
+            guard let data = FileManager.default.contents(atPath: path) else { return [] }
+            // Everything up to now is remembered, also when a past week is asked for: the next question may be about today.
+            let now = Date().addingTimeInterval(3600).timeIntervalSinceReferenceDate
+            // A few thousand events name the same few dozen apps: keep each name once.
+            let found = BiomeReader.events(in: data, layout: layout, lo: lo, hi: max(now, hi)).map { e in
+                var e = e
+                if let n = names[e.bundle] { e.bundle = n } else { names[e.bundle] = e.bundle }
+                return e
+            }
+            if let size, let modified { entries[path] = Entry(size: size, modified: modified, lo: lo, events: found) }
+            return found.filter { $0.time < hi }
+        }
+
+        func forget(under folder: String, except keep: Set<String>) {
+            lock.withLock { entries = entries.filter { !$0.key.hasPrefix(folder) || keep.contains($0.key) } }
+        }
+    }
+
     /// Reads a stream's local SEGB files (tombstones and other devices skipped) for a date range.
     static func load(stream: String, layout: Layout, range: DateInterval) -> (UsageBatch, SourceStatus) {
         let dir = NSHomeDirectory() + "/Library/Biome/streams/restricted/\(stream)/local"
@@ -356,14 +447,16 @@ enum BiomeReader {
         guard let files = try? fm.contentsOfDirectory(atPath: dir) else { return (UsageBatch(), .denied) }
         let lo = range.start.addingTimeInterval(-6 * 3600).timeIntervalSinceReferenceDate
         let hi = min(range.end, Date()).addingTimeInterval(3600).timeIntervalSinceReferenceDate
-        var events = Set<Event>()
+        var events = Set<Event>(), seen = Set<String>()
         for f in files where !f.hasPrefix(".") && f != "tombstone" {
             let path = dir + "/" + f
-            if let a = try? fm.attributesOfItem(atPath: path), let mod = a[.modificationDate] as? Date,
-               mod < range.start.addingTimeInterval(-86400) { continue }
-            guard let data = fm.contents(atPath: path) else { continue }
-            events.formUnion(Self.events(in: data, layout: layout, lo: lo, hi: hi))
+            let a = try? fm.attributesOfItem(atPath: path)
+            let mod = a?[.modificationDate] as? Date
+            if let mod, mod < range.start.addingTimeInterval(-86400) { continue }
+            seen.insert(path)
+            events.formUnion(parsed.events(path, size: (a?[.size] as? NSNumber)?.int64Value, modified: mod, layout: layout, lo: lo, hi: hi))
         }
+        parsed.forget(under: dir + "/", except: seen)
         let sorted = events.sorted { $0.time == $1.time ? (!$0.start && $1.start) : $0.time < $1.time }
         // One app is in front at a time: a start closes whatever was open.
         var batch = UsageBatch()
@@ -406,7 +499,15 @@ struct BiomeSource: UsageSource {
 /// row counts and stream names, never usage contents.
 enum Diagnostics {
     /// The structural samples are only needed once per launch.
-    nonisolated(unsafe) static var didDeepSample = false
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _didDeepSample = false
+    private static func claimDeepSample() -> Bool {
+        lock.withLock {
+            guard !_didDeepSample else { return false }
+            _didDeepSample = true
+            return true
+        }
+    }
     static func write(statuses: [(SourceKind, SourceStatus, Int)], batches: [(SourceKind, UsageBatch)] = []) {
         var report: [String: Any] = [
             "generated": ISO8601DateFormatter().string(from: Date()),
@@ -446,8 +547,7 @@ enum Diagnostics {
         }
         report["todayBySource"] = today
 
-        if !didDeepSample {
-            didDeepSample = true
+        if claimDeepSample() {
             let dir = NSHomeDirectory() + "/Library/Biome/streams/restricted/ScreenTime.AppUsage/local"
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
             var info: [String] = ["probe=\(AccessProbe.probe(dir)) files=\(files)"]

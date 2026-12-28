@@ -54,23 +54,33 @@ final class StorageModel {
     var findingBig = false
     private(set) var bigSearched = false
     var oldDownloads: [TrashCandidate] = []
+    /// The size of everything directly inside the folders you can clear, by folder and name. Clear… opens with these,
+    /// because adding up a large cache again can take many seconds.
+    @ObservationIgnored private var inside: [String: [String: Int64]] = [:]
+    @ObservationIgnored private var scannedAt = Date.distantPast
+
+    /// Daybench can stay open for days, so sizes from a while ago are read again when you come back to the page.
+    func scanIfStale() {
+        if Date().timeIntervalSince(scannedAt) > 600 { scan() }
+    }
 
     func scan() {
         guard !scanning else { return }
         scanning = true
+        scannedAt = Date()
         space = DiskSpace.root()
         Task {
-            await withTaskGroup(of: (String, Int64).self) { group in
+            await withTaskGroup(of: (String, Int64, [String: Int64]).self) { group in
                 for f in folders where FileManager.default.fileExists(atPath: f.url.path) {
-                    let url = f.url, id = f.id
+                    let url = f.url, id = f.id, each = f.clearable
                     group.addTask {
-                        let r = await Shell.run("/usr/bin/du", ["-sk", url.path])
-                        let kb = Int64(r.out.split(separator: "\t").first.map(String.init) ?? "") ?? 0
-                        return (id, kb * 1024)
+                        let r = Self.sizes(await Shell.run("/usr/bin/du", (each ? ["-k", "-d", "1"] : ["-sk"]) + [url.path]).out)
+                        return (id, r.total, r.inside)
                     }
                 }
-                for await (id, size) in group {
+                for await (id, size, parts) in group {
                     if let i = folders.firstIndex(where: { $0.id == id }) { folders[i].size = size }
+                    inside[id] = parts
                 }
             }
             for i in folders.indices where folders[i].size == nil { folders[i].size = 0 }
@@ -171,14 +181,32 @@ final class StorageModel {
         }
     }
 
-    func contents(of folder: StorageFolder, running: [String]? = nil) async -> [TrashCandidate] {
-        let items = (try? FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        let running = running ?? NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        var r: [TrashCandidate] = []
-        for u in items where !folder.mixed || Self.offersCache(u.lastPathComponent, running: running) {
-            r.append(TrashCandidate(url: u, size: await FileSize.ofAsync(u), checked: !folder.mixed))
+    /// What `du` found: one line per folder inside, then the folder itself.
+    nonisolated static func sizes(_ du: String) -> (total: Int64, inside: [String: Int64]) {
+        var all = du.split(separator: "\n").compactMap { line -> (String, Int64)? in
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            guard parts.count == 2, let kb = Int64(parts[0].trimmingCharacters(in: .whitespaces)) else { return nil }
+            return ((String(parts[1]) as NSString).lastPathComponent, kb * 1024)
         }
-        return r.sorted { $0.size > $1.size }
+        let total = all.popLast()?.1 ?? 0
+        return (total, Dictionary(all, uniquingKeysWith: +))
+    }
+
+    /// What can be cleared from a folder, largest first, without measuring anything big.
+    /// Folders that weren't there at the last scan come last and are in `unmeasured`.
+    func contents(of folder: StorageFolder, running: [String]? = nil) -> (items: [TrashCandidate], unmeasured: Set<URL>) {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .totalFileAllocatedSizeKey]
+        let found = (try? FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        let running = running ?? NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        let known = inside[folder.id] ?? [:]
+        var items: [TrashCandidate] = [], unmeasured: Set<URL> = []
+        for u in found where !folder.mixed || Self.offersCache(u.lastPathComponent, running: running) {
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            let size = v?.isDirectory == true ? known[u.lastPathComponent] : Int64(v?.totalFileAllocatedSize ?? 0)
+            if size == nil { unmeasured.insert(u) }
+            items.append(TrashCandidate(url: u, size: size ?? 0, checked: !folder.mixed))
+        }
+        return (items.sorted { (unmeasured.contains($0.url) ? -1 : $0.size) > (unmeasured.contains($1.url) ? -1 : $1.size) }, unmeasured)
     }
 
     /// Leaves out macOS's own caches and those of apps that are open.
@@ -229,6 +257,7 @@ struct HiddenFolder: Identifiable, Hashable {
 }
 
 struct StorageView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = StorageModel.shared
     @State private var review: ReviewRequest?
 
@@ -237,6 +266,7 @@ struct StorageView: View {
         var title: String
         var detail: String
         var items: [TrashCandidate]
+        var unmeasured: Set<URL> = []
     }
 
     var body: some View {
@@ -244,10 +274,9 @@ struct StorageView: View {
         VStack(spacing: 18) {
             if let s = model.space {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .firstTextBaseline, spacing: 24) {
+                    FlowRow(spacing: 18) {
                         BigStat(value: Fmt.bytes(s.free), caption: "free", tint: s.free < 20_000_000_000 ? Category.play.color : nil)
                         BigStat(value: Fmt.bytes(s.used), caption: "used of \(Fmt.bytes(s.total))")
-                        Spacer()
                         Button("Open Storage settings") {
                             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
                         }
@@ -260,7 +289,7 @@ struct StorageView: View {
                 .glassCard(padding: 22)
             }
 
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 ToolCard("Where the space goes", symbol: "chart.bar.doc.horizontal", accessory: {
                     if model.scanning { ProgressView().controlSize(.small) }
                 }) {
@@ -268,11 +297,9 @@ struct StorageView: View {
                     VStack(spacing: 4) {
                         ForEach(model.folders.sorted { ($0.size ?? -1) > ($1.size ?? -1) }) { f in
                             FolderRow(folder: f, maxSize: maxSize) {
-                                Task {
-                                    let items = await model.contents(of: f)
-                                    review = ReviewRequest(title: "Clear \(f.name)", detail: f.mixed ? "Nothing is ticked yet. Quit an app before you remove its cache. Caches of open apps with a known name, and macOS's own, aren't listed."
-                                                                : "\(f.hint). Pick what to move to the Trash.", items: items)
-                                }
+                                let c = model.contents(of: f)
+                                review = ReviewRequest(title: "Clear \(f.name)", detail: f.mixed ? "Nothing is ticked yet. Quit an app before you remove its cache. Caches of open apps with a known name, and macOS's own, aren't listed."
+                                                            : "\(f.hint). Pick what to move to the Trash.", items: c.items, unmeasured: c.unmeasured)
                             }
                         }
                     }
@@ -310,16 +337,17 @@ struct StorageView: View {
                         }
                     }
                 }
-                .frame(width: 400)
+                .frame(width: narrow ? nil : 400)
             }
         }
         .tint(t.accent)
         .onAppear {
-            if model.folders.allSatisfy({ $0.size == nil }) { model.scan() }
+            model.scanIfStale()
             if !model.bigSearched, !model.findingBig { model.findBig() }
         }
+        .quickLookOnSpace()
         .sheet(item: $review) { r in
-            TrashReviewSheet(title: r.title, detail: r.detail, items: r.items) { moved, failed in
+            TrashReviewSheet(title: r.title, detail: r.detail, items: r.items, unmeasured: r.unmeasured) { moved, failed in
                 Toast.shared.show(failed.isEmpty ? "Moved \(moved) items to the Trash" : "Moved \(moved); \(failed.count) couldn't be moved")
                 model.scan(); model.findBig()
             }
@@ -408,10 +436,13 @@ struct FileLine: View {
             }
             Spacer()
             Text(Fmt.bytes(item.size)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+            Button { FilePreview.shared.toggle(item.url) } label: { Image(systemName: "eye") }
+                .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Quick Look (Space)")
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: { Image(systemName: "magnifyingglass") }
                 .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
         }
         .padding(.vertical, 4)
+        .onHover { inside in if inside { CleanerStore.shared.point(at: item.url) } }
     }
 }
 
@@ -433,22 +464,56 @@ final class UninstallerModel {
     var appSize: Int64 = 0
     var searching = false
     private(set) var sizes: [URL: Int64] = [:]
+    /// What the files each app keeps add up to. Found in the background, so an app can miss from it for a while.
+    private(set) var kept: [URL: Int64] = [:]
+    private(set) var measuringSizes = false
+    private(set) var measuringKept = false
+    func total(_ app: InstalledApp) -> Int64 { (sizes[app.url] ?? 0) + (kept[app.url] ?? 0) }
     private(set) var lastOpened: [URL: Date] = [:]
     var sort = Sort.name
     enum Sort: String, CaseIterable { case name = "Name", size = "Size", unused = "Least recently opened" }
+
+    var measuredSizesCount: Int { apps.filter { sizes[$0.url] != nil }.count }
+    var measuredKeptCount: Int { apps.filter { kept[$0.url] != nil }.count }
+    var isCalculating: Bool { measuringSizes || measuringKept }
+
+    var statusMessage: String? {
+        guard !apps.isEmpty else { return nil }
+        if measuringSizes { return "Calculating sizes… \(measuredSizesCount) of \(apps.count)" }
+        if measuringKept { return "Adding app data… \(measuredKeptCount) of \(apps.count)" }
+        return nil
+    }
+
+    var progress: Double {
+        guard !apps.isEmpty else { return 0 }
+        let n = Double(apps.count)
+        if measuringSizes { return Double(measuredSizesCount) / n }
+        if measuringKept { return Double(measuredKeptCount) / n }
+        return 1
+    }
 
     var shown: [InstalledApp] {
         let list = apps.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         switch sort {
         case .name: return list
-        case .size: return list.sorted { (sizes[$0.url] ?? 0) > (sizes[$1.url] ?? 0) }
+        case .size: return list.sorted { total($0) > total($1) }
         case .unused: return list.sorted { (lastOpened[$0.url] ?? .distantPast) < (lastOpened[$1.url] ?? .distantPast) }
         }
     }
 
     /// The small line under an app's name.
     func detail(_ app: InstalledApp) -> String {
-        let size = sizes[app.url].map { $0 > 0 ? Fmt.bytes($0) : "Part of macOS" } ?? "…"
+        let size: String
+        if let s = sizes[app.url] {
+            if s > 0 {
+                let suffix = (kept[app.url] == nil && measuringKept) ? " + data…" : (kept[app.url] == nil ? " …" : "")
+                size = Fmt.bytes(total(app)) + suffix
+            } else {
+                size = "Part of macOS"
+            }
+        } else {
+            size = measuringSizes ? "Calculating…" : "…"
+        }
         guard sort == .unused else { return size }
         return size + " · " + (lastOpened[app.url].map { "opened \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "no record of opening it")
     }
@@ -462,16 +527,46 @@ final class UninstallerModel {
                 }
             }.value
             lastOpened = found
-            // Only what isn't known yet: reading every app takes a few seconds.
+            // Measure apps concurrently a few at a time so small apps appear immediately instead of waiting behind huge bundles.
             let new = list.filter { sizes[$0] == nil }
-            guard !new.isEmpty else { return }
-            let out = await Shell.run("/usr/bin/du", ["-sk"] + new.map(\.path)).out
-            var got: [String: Int64] = [:]
-            for line in out.split(separator: "\n") {
-                let p = line.split(separator: "\t", maxSplits: 1)
-                if p.count == 2, let kb = Int64(p[0]) { got[String(p[1])] = kb * 1024 }
+            if !new.isEmpty, !measuringSizes {
+                measuringSizes = true
+                var waiting = new[...]
+                await withTaskGroup(of: (URL, Int64?).self) { group in
+                    func next() {
+                        guard let u = waiting.popFirst() else { return }
+                        group.addTask(priority: .utility) {
+                            let out = await Shell.run("/usr/bin/du", ["-sk", u.path]).out
+                            let kb = out.split(separator: "\t", maxSplits: 1).first.flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
+                            return (u, kb.map { $0 * 1024 })
+                        }
+                    }
+                    for _ in 0..<4 { next() }
+                    for await (u, size) in group {
+                        if let size { sizes[u] = size }
+                        next()
+                    }
+                }
+                measuringSizes = false
             }
-            for u in new { if let size = got[u.path] { sizes[u] = size } }
+            await measureKept()
+        }
+    }
+
+    /// Adds the files each app keeps to its size, two apps at a time, so the list shows the same total as the details.
+    private func measureKept() async {
+        guard !measuringKept else { return }
+        measuringKept = true
+        defer { measuringKept = false }
+        let all = apps
+        var waiting = all.filter { kept[$0.url] == nil }[...]
+        await withTaskGroup(of: (URL, Int64).self) { group in
+            func next() {
+                guard let app = waiting.popFirst() else { return }
+                group.addTask(priority: .utility) { (app.url, await Self.findLeftovers(app, others: all).reduce(0) { $0 + $1.size }) }
+            }
+            next(); next()
+            for await (u, size) in group { kept[u] = size; next() }
         }
     }
 
@@ -500,6 +595,8 @@ final class UninstallerModel {
             guard selected == app else { return }   // another app was picked meanwhile
             appSize = size
             leftovers = found
+            sizes[app.url] = size
+            kept[app.url] = found.reduce(0) { $0 + $1.size }
             searching = false
         }
     }
@@ -586,6 +683,7 @@ final class UninstallerModel {
 
 /// The Cleaner's first tab.
 struct AppRemovalView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = CleanerStore.shared.apps
     @State private var review = false
     @State private var protected: InstalledApp?
@@ -631,7 +729,7 @@ struct AppRemovalView: View {
     }
 
     private var apps: some View {
-        HStack(alignment: .top, spacing: 18) {
+        AdaptiveColumns(equalHeight: false) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Ink.o(0.5))
@@ -640,6 +738,27 @@ struct AppRemovalView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8).pillSurface(glass: false)
                 Picker("Sort by", selection: $model.sort) { ForEach(UninstallerModel.Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.menu).font(.system(size: 12)).fixedSize()
+                if let msg = model.statusMessage {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(msg)
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Ink.o(0.65))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        ProgressView(value: model.progress)
+                            .progressViewStyle(.linear)
+                            .tint(Theme.current.accent)
+                            .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.05)))
+                    .transition(.opacity)
+                }
                 ScrollView(.vertical) {
                 LazyVStack(spacing: 2) {
                     ForEach(model.shown) { app in
@@ -664,8 +783,8 @@ struct AppRemovalView: View {
                 .scrollIndicators(.automatic)
             }
             .glassCard(padding: 16)
-            .frame(width: 320)
-            .frame(maxHeight: .infinity)
+            .frame(width: narrow ? nil : 320, height: narrow ? 230 : nil)
+            .frame(maxHeight: narrow ? 230 : .infinity)
 
             // Scrolls only when the details are taller than the window.
             ScrollView(.vertical) {
@@ -675,14 +794,22 @@ struct AppRemovalView: View {
                     let copies = AppCopies.of(app.bundleID ?? "-")
                     let running = copies.main != nil || !copies.hidden.isEmpty
                     VStack(alignment: .leading, spacing: 16) {
-                        HStack(spacing: 16) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 64, height: 64)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(app.name).font(.system(size: 20, weight: .semibold))
-                                Text(app.bundleID ?? "No bundle ID").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.o(0.5))
+                        FlowRow(spacing: 14) {
+                            HStack(spacing: 14) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: narrow ? 48 : 64, height: narrow ? 48 : 64)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(app.name).font(.system(size: narrow ? 18 : 20, weight: .semibold)).lineLimit(2)
+                                    Text(app.bundleID ?? "No bundle ID").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.o(0.5)).lineLimit(1).truncationMode(.middle)
+                                }
                             }
-                            Spacer()
-                            BigStat(value: model.searching ? "…" : Fmt.bytes(model.appSize + model.leftovers.reduce(0) { $0 + $1.size }), caption: "in all")
+                            BigStat(
+                                value: model.searching
+                                    ? (model.sizes[app.url].map { Fmt.bytes($0) + "…" } ?? "…")
+                                    : Fmt.bytes(model.appSize + model.leftovers.reduce(0) { $0 + $1.size }),
+                                caption: model.searching
+                                    ? "calculating total…"
+                                    : (model.leftovers.isEmpty ? "in all" : "\(Fmt.bytes(model.appSize)) app + \(Fmt.bytes(model.leftovers.reduce(0) { $0 + $1.size })) files")
+                            )
                         }
                         if app.bundleID == Bundle.main.bundleIdentifier {
                             Label("This is Daybench itself.", systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(Category.social.color)
@@ -706,9 +833,19 @@ struct AppRemovalView: View {
                     .glassCard(padding: 22)
 
                     ToolCard("Files it keeps", symbol: "folder", accessory: {
-                        Text(model.searching ? "Looking…" : "\(model.leftovers.count) found").font(.system(size: 11)).foregroundStyle(Ink.o(0.45))
+                        HStack(spacing: 6) {
+                            if model.searching { ProgressView().controlSize(.mini) }
+                            Text(model.searching ? "Scanning Library…" : "\(model.leftovers.count) found").font(.system(size: 11)).foregroundStyle(Ink.o(0.5))
+                        }
                     }) {
-                        if model.leftovers.isEmpty && !model.searching {
+                        if model.searching {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text("Looking for \(app.name)'s settings, caches and support files…")
+                                    .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6))
+                            }
+                            .padding(.vertical, 12)
+                        } else if model.leftovers.isEmpty {
                             Text("No settings or caches found for this app.").font(.system(size: 12.5)).foregroundStyle(Ink.o(0.55))
                         }
                         VStack(spacing: 2) { ForEach(model.leftovers) { FileLine(item: $0) } }
@@ -954,6 +1091,7 @@ final class TweaksModel {
 }
 
 struct QuickFixesView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = TweaksModel()
     @State private var shotFormat = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "type") ?? "png"
 
@@ -985,7 +1123,7 @@ struct QuickFixesView: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns {
                 ToolCard("Finder", symbol: "folder") { tweakList(model.finder) }
                 VStack(spacing: 18) {
                     ToolCard("Dock", symbol: "dock.rectangle") { tweakList(model.dock) }
@@ -1008,9 +1146,8 @@ struct QuickFixesView: View {
                         Button("Change where screenshots are saved…") { chooseShotFolder() }.softButton(compact: true)
                     }
                 }
-                .frame(width: 420)
+                .frame(width: narrow ? nil : 420)
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text("Every switch here is a standard macOS setting. Daybench restarts Finder or the Dock so changes apply right away.")

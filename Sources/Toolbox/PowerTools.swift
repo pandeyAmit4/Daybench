@@ -37,8 +37,11 @@ final class KeepAwake {
         now = Date()
         until = seconds.map { Date().addingTimeInterval($0) }
         if seconds == nil || span == nil || (seconds ?? 0) > (span ?? 0) { span = seconds }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            MainActor.assumeIsolated { KeepAwake.shared.tick() }
+        // The countdown follows the shared timer; this one only makes it end on time.
+        if let seconds {
+            timer = Timer.scheduledTimer(withTimeInterval: max(0.1, seconds + 0.05), repeats: false) { _ in
+                MainActor.assumeIsolated { KeepAwake.shared.tick() }
+            }
         }
     }
 
@@ -50,10 +53,11 @@ final class KeepAwake {
         ("15 minutes", 900), ("30 minutes", 1800), ("1 hour", 3600),
         ("2 hours", 7200), ("4 hours", 14_400), ("8 hours", 28_800)]
 
-    static var untilMidnight: TimeInterval {
-        let cal = Calendar.current
-        let end = cal.startOfDay(for: Date()).addingTimeInterval(86_400)
-        return max(60, end.timeIntervalSinceNow)
+    static var untilMidnight: TimeInterval { untilMidnight(from: Date()) }
+
+    nonisolated static func untilMidnight(from now: Date, calendar cal: Calendar = .current) -> TimeInterval {
+        let next = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? cal.startOfDay(for: now).addingTimeInterval(86_400)
+        return max(60, next.timeIntervalSince(now))
     }
 
     private func release() {
@@ -61,7 +65,7 @@ final class KeepAwake {
         if assertion != 0 { IOPMAssertionRelease(assertion); assertion = 0 }
     }
 
-    private func tick() {
+    func tick() {
         now = Date()
         if let u = until, now >= u {
             stop()
@@ -242,6 +246,7 @@ struct SleepBlocker: Identifiable, Hashable {
 }
 
 struct BatteryView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var info = BatteryInfo.read()
     @State private var blockers: [SleepBlocker] = []
     @State private var loaded = false
@@ -250,16 +255,15 @@ struct BatteryView: View {
     var body: some View {
         VStack(spacing: 18) {
             if let b = info {
-                HStack(alignment: .top, spacing: 18) {
+                AdaptiveColumns {
                     VStack(alignment: .leading, spacing: 18) {
-                        HStack(spacing: 30) {
+                        FlowRow(spacing: 20) {
                             BatteryGauge(percent: b.percent, charging: b.charging)
-                                .frame(width: 150, height: 74)
+                                .frame(width: narrow ? 120 : 150, height: narrow ? 60 : 74)
                             BigStat(value: "\(b.percent)%", caption: b.charging ? "Charging" : (b.pluggedIn ? "Plugged in, not charging" : "On battery"))
                             if let m = b.minutesRemaining {
                                 BigStat(value: Fmt.duration(TimeInterval(m * 60)), caption: b.charging ? "until full" : "left")
                             }
-                            Spacer()
                         }
                         if let h = b.health {
                             let pct = Int((h * 100).rounded())
@@ -284,6 +288,7 @@ struct BatteryView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .glassCard(padding: 24)
 
                     ToolCard("Details", symbol: "list.bullet") {
@@ -298,9 +303,8 @@ struct BatteryView: View {
                         .softButton(compact: true)
                         .padding(.top, 4)
                     }
-                    .frame(width: 340)
+                    .frame(width: narrow ? nil : 340)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             } else {
                 ToolCard("Battery", symbol: "powerplug") {
                     Text("This Mac has no battery. The sleep check below still works.").font(.system(size: 13)).foregroundStyle(Ink.o(0.6))

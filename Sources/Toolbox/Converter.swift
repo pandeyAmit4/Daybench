@@ -147,12 +147,13 @@ final class ConverterModel {
 }
 
 struct ConverterView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var model = ConverterModel.shared
     @State private var over = false
 
     var body: some View {
         VStack(spacing: 18) {
-            HStack(alignment: .top, spacing: 18) {
+            AdaptiveColumns(equalHeight: false) {
                 VStack(spacing: 12) {
                     Image(systemName: "square.and.arrow.down").font(.system(size: 30, weight: .light)).foregroundStyle(ToolID.converter.tint)
                     Text("Drop images, PDFs or videos").font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.c)
@@ -193,7 +194,7 @@ struct ConverterView: View {
                         Text("PDFs are made smaller by compressing the pictures in them.").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.55))
                     }
                 }
-                .frame(width: 380)
+                .frame(width: narrow ? nil : 380)
             }
             if !model.jobs.isEmpty {
                 ToolCard("Files", symbol: "doc", accessory: { Button("Clear List") { model.clear() }.softButton(compact: true) }) {

@@ -21,9 +21,9 @@ final class Motion {
     }
 
     /// The menu bar icon is a window too and never hides, so asking the app as a whole always says "visible".
-    private func updateVisible() {
+    func updateVisible() {
         let now = NSApp.windows.contains { $0.isVisible && $0.level != .statusBar && $0.occlusionState.contains(.visible) }
-        if now != visible { visible = now }
+        if now != visible { visible = now; Heartbeat.shared.pace(); TokenStore.shared.showLatest() }
     }
 
     /// Stop entirely when the window can't be seen.

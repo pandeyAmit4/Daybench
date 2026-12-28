@@ -79,14 +79,15 @@ final class ToolsStore {
     static let shared = ToolsStore()
 
     var settings: ToolSettings { didSet { save() } }
-    private(set) var session: FocusSession?
+    private(set) var session: FocusSession? {
+        didSet { if (session == nil) != (oldValue == nil) { Heartbeat.shared.pace() } }
+    }
     private(set) var progress = SessionProgress()
     private(set) var lastCompleted: SessionRecord?
     private(set) var notificationsAllowed: Bool?
     private(set) var continuousUse: TimeInterval = 0
     private(set) var now = Date()
 
-    private var timer: Timer?
     private(set) var lastBreakNudge: Date?
 
     private init() {
@@ -109,25 +110,23 @@ final class ToolsStore {
             self?.shieldIfNeeded(app)
             self?.enforceLimit(on: app)
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
         refreshNotificationStatus()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ToolsStore.shared.refreshNotificationStatus() }
         }
     }
 
-    private var tickCount = 0
-    private func tick() {
+    @ObservationIgnored private var progressAt = Date.distantPast
+    @ObservationIgnored private var nudgesAt = Date.distantPast
+    func tick() {
         now = Date()
         if let since = store.live.activeSince { continuousUse = now.timeIntervalSince(since) } else { continuousUse = 0 }
         if let s = session {
-            if tickCount % 3 == 0 { updateProgress(s) }
+            if now.timeIntervalSince(progressAt) >= 2.5 { progressAt = now; updateProgress(s) }
             if now >= s.end { finishSession(completed: true) }
         }
-        if tickCount % 30 == 0 { evaluateNudges() }
-        tickCount += 1
+        // A clock set back would otherwise keep these waiting.
+        if abs(now.timeIntervalSince(nudgesAt)) >= 29.5 { nudgesAt = now; evaluateNudges() }
     }
 
     // MARK: Focus sessions
@@ -368,11 +367,10 @@ final class ToolsStore {
     // MARK: Notifications
 
     func requestNotifications() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            Task { @MainActor in
-                ToolsStore.shared.notificationsAllowed = granted
-                ToolsStore.shared.refreshNotificationStatus()
-            }
+        Task {
+            let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            notificationsAllowed = granted
+            refreshNotificationStatus()
         }
     }
 
@@ -381,25 +379,19 @@ final class ToolsStore {
     /// The one-click path: ask macOS if we never have, otherwise open Daybench's page in Notification settings.
     /// When notifications are already on, sends a test so you can see one.
     func enableNotifications() {
-        UNUserNotificationCenter.current().getNotificationSettings { s in
-            let status = s.authorizationStatus
-            Task { @MainActor in
-                let tools = ToolsStore.shared
-                switch status {
-                case .notDetermined:
-                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-                        Task { @MainActor in
-                            tools.notificationsAllowed = granted
-                            if granted { tools.sendTestNotification() } else { NSWorkspace.shared.open(Self.notificationSettingsURL) }
-                        }
-                    }
-                case .authorized, .provisional, .ephemeral:
-                    tools.notificationsAllowed = true
-                    tools.sendTestNotification()
-                default:
-                    tools.notificationsAllowed = false
-                    NSWorkspace.shared.open(Self.notificationSettingsURL)
-                }
+        Task {
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            switch status {
+            case .notDetermined:
+                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+                notificationsAllowed = granted
+                if granted { sendTestNotification() } else { NSWorkspace.shared.open(Self.notificationSettingsURL) }
+            case .authorized, .provisional, .ephemeral:
+                notificationsAllowed = true
+                sendTestNotification()
+            default:
+                notificationsAllowed = false
+                NSWorkspace.shared.open(Self.notificationSettingsURL)
             }
         }
     }
@@ -410,14 +402,12 @@ final class ToolsStore {
     }
 
     func refreshNotificationStatus() {
-        UNUserNotificationCenter.current().getNotificationSettings { s in
-            let status = s.authorizationStatus
-            Task { @MainActor in
-                switch status {
-                case .authorized, .provisional: ToolsStore.shared.notificationsAllowed = true
-                case .denied: ToolsStore.shared.notificationsAllowed = false
-                default: ToolsStore.shared.notificationsAllowed = nil
-                }
+        Task {
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            switch status {
+            case .authorized, .provisional: notificationsAllowed = true
+            case .denied: notificationsAllowed = false
+            default: notificationsAllowed = nil
             }
         }
     }

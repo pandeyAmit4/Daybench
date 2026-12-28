@@ -103,11 +103,11 @@ struct Shortcut: Codable, Equatable {
 
 /// Everything a system-wide shortcut can do. Add a case here and it gets a recorder, a saved setting and a registration.
 enum HotAction: String, CaseIterable, Identifiable {
-    case commandBar, clipboard, textGrab, colorPicker
+    case commandBar, clipboard, textGrab, colorPicker, blurScreenshot, pinScreenshot
     case left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight, maximize, center, nextDisplay, restore
 
     var id: String { rawValue }
-    static let general: [HotAction] = [.commandBar, .clipboard, .textGrab, .colorPicker]
+    static let general: [HotAction] = [.commandBar, .clipboard, .textGrab, .colorPicker, .blurScreenshot, .pinScreenshot]
     static let windows = allCases.filter { $0.snap != nil }
 
     /// Window shortcuts share their names with the moves they make.
@@ -119,6 +119,8 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .clipboard: "Paste from clipboard history"
         case .textGrab: "Grab text from the screen"
         case .colorPicker: "Pick a color"
+        case .blurScreenshot: "Blur a screenshot"
+        case .pinScreenshot: "Pin a screenshot"
         default: snap?.title ?? rawValue
         }
     }
@@ -131,6 +133,8 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .clipboard: k(kVK_ANSI_V)
         case .textGrab: k(kVK_ANSI_O)
         case .colorPicker: nil
+        case .blurScreenshot: nil
+        case .pinScreenshot: nil
         case .left: k(kVK_LeftArrow)
         case .right: k(kVK_RightArrow)
         case .top: k(kVK_UpArrow)
@@ -154,6 +158,8 @@ enum HotAction: String, CaseIterable, Identifiable {
         case .clipboard: ClipBar.shared.toggle()
         case .textGrab: TextGrabModel.shared.grabFromScreen()
         case .colorPicker: ColorPickerModel.shared.pick()
+        case .blurScreenshot: ScreenshotModel.shared.captureForBlur()
+        case .pinScreenshot: ScreenshotPinStore.shared.captureAndPin()
         default: if let snap { WindowSnapper.shared.apply(snap) }
         }
     }
@@ -354,6 +360,10 @@ struct ShortcutSettings: View {
                             subtitle: "Copy text from any part of the screen.") { ShortcutRecorder(action: .textGrab) }
                 SettingsRow(symbol: "eyedropper.halffull", tint: ToolID.colorPicker.tint, title: "Color Picker",
                             subtitle: "Pick a color anywhere on screen.") { ShortcutRecorder(action: .colorPicker) }
+                SettingsRow(symbol: "drop.halffull", tint: ToolID.screenshots.tint, title: "Blur a screenshot",
+                            subtitle: "Capture an area and redact sensitive details.") { ShortcutRecorder(action: .blurScreenshot) }
+                SettingsRow(symbol: "pin.fill", tint: ToolID.screenshots.tint, title: "Pin a screenshot",
+                            subtitle: "Capture an area and keep it floating on screen.") { ShortcutRecorder(action: .pinScreenshot) }
                 SettingsRow(symbol: "macwindow.on.rectangle", tint: ToolID.windows.tint, title: "Windows",
                             subtitle: hotKey.windowsOn ? "On. Change each one in Toolbox → Windows." : "Off. Turn them on in Toolbox → Windows.", divider: false) {
                     Button("Open") { UsageStore.shared.showSettings = false; ToolboxStore.shared.show(.windows) }.softButton(compact: true)
@@ -368,6 +378,18 @@ struct ShortcutSettings: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     if i < Self.inApp.count - 1 { Divider().opacity(0.3).padding(.leading, 14) }
+                }
+            }
+            SettingsSection(title: "Apple Shortcuts",
+                            footer: "Automate Keep Awake, Focus sessions, ambient music, water logging, Tidy Folders, meeting joins, link cleaning and Screen Time summaries from macOS Shortcuts.") {
+                SettingsRow(symbol: "square.2.layers.3d.top.filled", tint: Theme.hex(0x30B0C7), title: "Shortcuts app",
+                            subtitle: "Daybench actions appear automatically in Apple's Shortcuts app.", divider: false) {
+                    Button("Open Shortcuts") {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.shortcuts") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .softButton(compact: true)
                 }
             }
         }

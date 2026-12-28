@@ -14,4 +14,4 @@ mkdir -p "$WORK"
 } > "$WORK/map.json"
 xcrun swiftc -Onone -incremental -enable-batch-mode -j "$(sysctl -n hw.ncpu)" -module-name Daybench -output-file-map "$WORK/map.json" \
   ${SWIFT_FLAGS:-} -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-  "$@" -o "$OUT" -framework SwiftUI -framework AppKit -framework IOKit -framework Vision -framework CoreWLAN -lsqlite3
+  "$@" -o "$OUT" -framework SwiftUI -framework AppKit -framework AppIntents -framework CoreImage -framework IOKit -framework Vision -framework CoreWLAN -framework QuickLookUI -lsqlite3

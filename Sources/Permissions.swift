@@ -28,7 +28,7 @@ final class Permissions {
             case .login: "Daybench starts when you log in, so tracking, reminders and limits keep working. Turn this off to open it yourself."
             case .notifications: "System banners for reminders, limits and runaway AI sessions. In-app cards work without it."
             case .fullDisk: "Reads your Screen Time history from before Daybench was installed. Live tracking works without it."
-            case .screen: "Lets Text Grab read text on screen and Color Picker sample colors."
+            case .screen: "Lets Text Grab read text on screen, Screenshots blur or pin an area, and Color Picker sample colors."
             case .accessibility: "Lets Daybench paste from your clipboard history, move windows, and change how ⌘Q and the scroll wheel behave. Only needed if you use those."
             case .calendar: "Lets Timesheets count your meetings. Daybench never adds or changes events."
             case .menuBar: "Daybench lives in the menu bar when its window is closed. If it's missing: System Settings → Menu Bar → Menu Bar Controls…, and make sure Daybench is on. On a MacBook with a notch, icons that don't fit beside it are hidden."
@@ -254,7 +254,7 @@ struct SetupOverlay: View {
                     DaybenchMark().frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Set up \(Brand.name)").font(.system(size: 24, weight: .semibold, design: t.numeralDesign))
-                        Text("Each switch unlocks one thing. Skip any you don't want; you can change them later in Settings → Permissions.")
+                        Text("Daybench opens in the Toolbox, where most tools work right away. Turn on any switch below for extra features, or change them later in Settings → Permissions.")
                             .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -267,17 +267,18 @@ struct SetupOverlay: View {
                 }
             }
             .padding(28)
-            .frame(width: 680)
+            .frame(maxWidth: 680)
             .background {
-                if UsageStore.shared.glassSurfaces {
+                if Surface.effectiveGlass {
                     Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.25 : 0.55)), in: shape)
                 } else {
-                    shape.fill(t.cardFill).background(shape.fill(t.base))
+                    shape.fill(t.solidFill).background(shape.fill(t.base))
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(t.isLight ? 0.5 : 0.12)))
+            .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.12), lineWidth: t.borderWidth))
             .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
+            .padding(20)
             .transition(.scale(scale: 0.94).combined(with: .opacity))
         }
         .onAppear { perms.refresh() }

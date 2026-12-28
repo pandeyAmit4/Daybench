@@ -205,7 +205,16 @@ struct WrappedOverlay: View {
                 }
                 .padding(22)
                 .frame(width: 270)
-                .glassEffect(.regular.tint(Theme.current.base.opacity(0.5)), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    if Surface.effectiveGlass {
+                        Color.clear.glassEffect(.regular.tint(Theme.current.base.opacity(0.5)), in: shape)
+                            .overlay(Surface.highContrast ? shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth) : nil)
+                    } else {
+                        shape.fill(Theme.current.solidFill)
+                            .overlay(shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth))
+                    }
+                }
             }
         }
         .transition(.opacity.combined(with: .scale(scale: 0.96)))

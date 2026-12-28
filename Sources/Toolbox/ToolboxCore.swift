@@ -49,7 +49,7 @@ struct ToolInfo {
 }
 
 enum ToolID: String, CaseIterable, Identifiable, Codable {
-    case keepAwake, clipboard, textGrab, colorPicker
+    case keepAwake, clipboard, screenshots, textGrab, colorPicker
     case windows, sound, input, worldClock
     case storage, tidy, disks, converter
     case cleaner = "uninstaller"   // its first name, kept so pins from before still work
@@ -68,6 +68,10 @@ enum ToolID: String, CaseIterable, Identifiable, Codable {
             ToolInfo(name: "Clipboard", symbol: "list.clipboard.fill", section: .everyday,
                      blurb: "Everything you copied, searchable, and pasted into any app.",
                      keywords: "paste history copy maccy", quick: { ClipBar.shared.show() }) { AnyView(ClipboardView()) }
+        case .screenshots:
+            ToolInfo(name: "Screenshots", symbol: "camera.viewfinder", section: .everyday,
+                     blurb: "Blur sensitive details in a screenshot, or pin one on screen while you work.",
+                     keywords: "screenshot capture blur redact pixelate hide pin float overlay cleanshot") { AnyView(ScreenshotsView()) }
         case .textGrab:
             ToolInfo(name: "Text Grab", symbol: "text.viewfinder", section: .everyday,
                      blurb: "Copy the text out of anything on screen or in an image.",
@@ -246,6 +250,11 @@ final class ToolboxStore {
         savePins()
     }
 
+    func replacePins(_ tools: [ToolID]) {
+        pinned = tools
+        savePins()
+    }
+
     private func savePins() { if demo { return }; UserDefaults.standard.set(pinned.map(\.rawValue), forKey: "toolbox.pinned") }
 
     /// Unpinned tools shown under "Recent": anything running, then the last ones opened.
@@ -278,6 +287,9 @@ final class ToolboxStore {
         case .clipboard:
             let c = ClipboardStore.shared
             return c.enabled ? "\(c.items.count) items" : nil
+        case .screenshots:
+            let n = ScreenshotPinStore.shared.pins.count
+            return n > 0 ? "\(n) pinned" : nil
         case .windows: return HotKey.shared.windowsOn ? "Shortcuts on" : nil
         case .input: return InputTweaks.shared.running ? "On" : nil
         case .storage:
@@ -400,13 +412,14 @@ struct TileSurface: ViewModifier {
     func body(content: Content) -> some View {
         let t = Theme.current
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        if Surface.glass {
+        if Surface.effectiveGlass {
             content
                 .glassEffect(.regular.tint(hover ? tint.opacity(0.22) : t.glassTint).interactive(), in: shape)
+                .overlay(Surface.highContrast ? shape.strokeBorder(hover ? tint : t.borderStroke, lineWidth: t.borderWidth) : nil)
         } else {
             content
-                .background(shape.fill(t.cardFill).shadow(color: .black.opacity(hover ? 0.3 : 0.15), radius: hover ? 10 : 4, y: hover ? 5 : 2))
-                .overlay(shape.strokeBorder(hover ? tint.opacity(0.6) : t.cardStroke, lineWidth: 1))
+                .background(shape.fill(t.solidFill).shadow(color: .black.opacity(hover ? 0.3 : 0.15), radius: hover ? 10 : 4, y: hover ? 5 : 2))
+                .overlay(shape.strokeBorder(hover ? tint.opacity(Surface.highContrast ? 0.9 : 0.6) : t.borderStroke, lineWidth: t.borderWidth))
         }
     }
 }
@@ -431,9 +444,15 @@ struct ToolCard<Content: View, Accessory: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                CardHeader(title: title, symbol: symbol)
-                accessory()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    CardHeader(title: title, symbol: symbol)
+                    accessory()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    CardHeader(title: title, symbol: symbol)
+                    FlowRow(spacing: 8) { accessory() }
+                }
             }
             content()
         }
@@ -594,10 +613,14 @@ enum Shell {
         }
     }
 
+    /// Builds osascript arguments that pass the shell command via argv so quotes, backslashes and newlines need no escaping.
+    static func adminArgs(for command: String) -> [String] {
+        ["-e", "on run argv", "-e", "do shell script (item 1 of argv) with administrator privileges", "-e", "end run", "--", command]
+    }
+
     /// Runs a shell command with an administrator prompt drawn by macOS. Daybench never sees the password.
     static func runAsAdmin(_ command: String) async -> Bool {
-        let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let r = await run("/usr/bin/osascript", ["-e", "do shell script \"\(escaped)\" with administrator privileges"])
+        let r = await run("/usr/bin/osascript", adminArgs(for: command))
         return r.status == 0
     }
 }
@@ -651,6 +674,8 @@ struct TrashReviewSheet: View {
     var title: String
     var detail: String
     @State var items: [TrashCandidate]
+    /// Items whose size isn't known yet. They're added up while the sheet is open.
+    @State var unmeasured: Set<URL> = []
     var onDone: (_ moved: Int, _ failed: [String]) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
@@ -664,7 +689,8 @@ struct TrashReviewSheet: View {
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
-                VStack(spacing: 2) {
+                // Lazy, so a list of a hundred caches opens at once instead of loading every icon first.
+                LazyVStack(spacing: 2) {
                     ForEach($items) { $item in
                         HStack(spacing: 10) {
                             Toggle("", isOn: $item.checked).labelsHidden().toggleStyle(.checkbox)
@@ -675,7 +701,8 @@ struct TrashReviewSheet: View {
                                     .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
-                            Text(Fmt.bytes(item.size)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                            if unmeasured.contains(item.url) { ProgressView().controlSize(.mini) }
+                            else { Text(Fmt.bytes(item.size)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary) }
                         }
                         .padding(.vertical, 5).padding(.horizontal, 6)
                     }
@@ -687,18 +714,30 @@ struct TrashReviewSheet: View {
                 Label("Items go to the Trash, so you can put them back.", systemImage: "arrow.uturn.backward.circle")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel") { dismiss() }.softButton(compact: true).keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.softButton(compact: true).keyboardShortcut(.cancelAction).disabled(working)
                 Button {
                     working = true
-                    var moved = 0
-                    var failed: [String] = []
-                    for c in chosen {
-                        if c.trash() { moved += 1 } else { failed.append(c.url.lastPathComponent) }
+                    Task {
+                        let (moved, failed) = await Task.detached(priority: .userInitiated) { () -> (Int, [String]) in
+                            var moved = 0
+                            var failed: [String] = []
+                            for c in chosen {
+                                if c.trash() { moved += 1 } else { failed.append(c.url.lastPathComponent) }
+                            }
+                            return (moved, failed)
+                        }.value
+                        onDone(moved, failed)
+                        dismiss()
                     }
-                    onDone(moved, failed)
-                    dismiss()
                 } label: {
-                    Text(chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) to Trash · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.size }))")
+                    if working {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Moving to Trash…")
+                        }
+                    } else {
+                        Text(chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) to Trash · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.size }))")
+                    }
                 }
                 .accentButton(compact: true)
                 .disabled(chosen.isEmpty || working)
@@ -707,6 +746,14 @@ struct TrashReviewSheet: View {
         .padding(22)
         .frame(width: 600)
         .tint(t.accent)
+        .task {
+            // Rows stay where they are, so nothing moves under the pointer.
+            for u in items.map(\.url) where unmeasured.contains(u) && !Task.isCancelled {
+                let size = await FileSize.ofAsync(u)
+                if let i = items.firstIndex(where: { $0.url == u }) { items[i].size = size }
+                unmeasured.remove(u)
+            }
+        }
     }
 }
 

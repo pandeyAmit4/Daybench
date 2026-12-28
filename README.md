@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.webp" width="920" alt="Daybench's Toolbox with 21 tools, the command bar with keep awake typed, and the clipboard bar listing things copied earlier">
+  <img src="docs/images/hero.webp" width="920" alt="Daybench's Toolbox with 22 tools, the command bar with keep awake typed, and the clipboard bar listing things copied earlier">
 </p>
 
 <p align="center">
@@ -36,8 +36,11 @@ No account, no ads, no telemetry. What you do stays on your Mac.
 |---|---|
 | You copied something, then copied over it | [Brings it back](#get-back-anything-you-copied) and pastes it where you're typing |
 | The text you need is in a picture or a video call | **Text Grab** copies it straight off the screen |
+| Your screenshot shows an API key or someone's email | **Screenshots** blurs it before you share it |
+| Your call starts in two minutes and the link is buried | **Join**, from the menu bar or the command bar |
 | "Your disk is almost full" | **Storage** shows what's taking the space |
 | You deleted an app, but not its leftovers | **Cleaner** finds what it left behind, and old installers too |
+| Old projects are full of packages you don't use | **Cleaner** finds the ones you haven't touched for a month |
 | Your Mac is slow and you don't know why | **Cleaner** lists the apps using the most memory |
 | "The disk wasn't ejected" | **Disks** names the app that's holding on to it |
 | Your Mac falls asleep in the middle of a download | **Keep Awake**, for an hour or until you say so |
@@ -61,11 +64,11 @@ Some of these need a switch or a permission first. Daybench tells you which when
     <td>
       Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> in any app, pick the text or picture you copied earlier, and it's pasted where you were typing.
       <br><br>
-      Search it, and pin the things you paste all the time.
+      Search it, show only links or images, and pin the things you paste all the time.
       <br><br>
-      History is off until you turn it on. It stays on your Mac, and skips anything a password manager marks as private.
+      History is off until you turn it on. It stays on your Mac, and skips password managers and any other app you choose.
     </td>
-    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar listing recently copied links, a picture, text and a color, each with a quick-paste number"></td>
+    <td width="55%"><img src="docs/images/clipboard-bar.webp" alt="Clipboard bar with buttons for text, images, links and pinned items, and a list of things copied earlier, each with a quick-paste number"></td>
   </tr>
 </table>
 
@@ -82,7 +85,8 @@ Some of these need a switch or a permission first. Daybench tells you which when
       <code>left half</code><br>
       <code>eject all</code><br>
       <code>kill port 3000</code><br>
-      <code>18% of 240</code><br><br>
+      <code>18% of 240</code><br>
+      <code>120 lb to kg</code><br><br>
       or the name of any tool. You can change the keys.
     </td>
   </tr>
@@ -90,7 +94,7 @@ Some of these need a switch or a permission first. Daybench tells you which when
 
 ### Free up space without regretting it
 
-See which folders and large files fill the disk. Remove an app together with its settings, caches and helpers, or clean up after apps you deleted long ago.
+See which folders and large files fill the disk. Remove an app together with its settings, caches and helpers, clean up after apps you deleted long ago, or clear the packages out of old coding projects. Press <kbd>Space</kbd> on a file to look at it first.
 
 You see every file before anything moves, and it all goes to the Trash, so you can put it back. There's no "clean everything" button.
 
@@ -102,13 +106,13 @@ You see every file before anything moves, and it all goes to the Trash, so you c
 
 ### Get through calls
 
-Reminders and app limits wait while your mic or camera is in use. Your chosen microphone stays put when headphones connect. **World Clock** shows a good time to call someone in another city.
+Connect your calendar and your next meeting shows in the menu bar with a **Join** button. Reminders and app limits wait while your mic or camera is in use. Your chosen microphone stays put when headphones connect. **World Clock** shows a good time to call someone in another city.
 
 ### Take a proper break
 
-Water and stretch reminders, 20-20-20 eye breaks, and a figure that shows you each of 15 stretches. Focus sessions hide distracting apps, and app limits step in when time's up.
+Water and stretch reminders, a 20-second eye rest, a minute of calm breathing, and a figure that shows you each of 15 stretches. Tell it where you're tight and it puts a short routine together. Focus sessions hide distracting apps, and app limits step in when time's up.
 
-<img src="docs/images/wellness.webp" alt="Wellness page: water tracker, suggested stretch routine and a library of illustrated stretches">
+<img src="docs/images/wellness.webp" alt="Wellness page: water tracker, a suggested stretch routine, buttons for where you're tight, an eye rest and a breathing exercise">
 
 ## If you code
 
@@ -125,7 +129,7 @@ If you're curious, Daybench also shows your screen time by hour, app and categor
 
 <img src="docs/images/week.webp" alt="Week page: seven stacked bars, one per day, with top apps, a focus score and a category breakdown">
 
-## All 21 tools
+## All 22 tools
 
 Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ignore the rest.
 
@@ -133,15 +137,16 @@ Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ig
 |---|---|
 | **Keep Awake** | Stops your Mac sleeping for 15 minutes, until midnight, or until you turn it off |
 | **Clipboard** | Searchable history of text and pictures with pins, pasted into any app |
+| **Screenshots** | Blurs private details in a screenshot, or pins one above your other windows |
 | **Text Grab** | Copies text out of the screen or an image, on device |
 | **Color Picker** | Picks any pixel as HEX, RGB, HSL, SwiftUI or Tailwind |
 | **Windows** | Moves windows to halves, thirds and corners, or to the next display |
 | **Sound** | Switches speakers and microphone, and stops headphones from taking over your mic |
 | **Keyboard & Mouse** | Asks for ⌘Q twice, and flips the mouse wheel but not the trackpad |
-| **World Clock** | Compares times across cities, and shows good moments to call |
+| **World Clock** | Compares times across cities, shows good moments to call, and lists your next meetings with a Join button |
 | **Storage** | Shows what's filling the disk and clears it through a review sheet |
-| **Cleaner** | Removes apps with their files, and finds leftovers, old installers, large files, forgotten AI models and what's using your memory |
-| **Tidy Folders** | Sorts loose files in Downloads or on the Desktop. Shows the plan first, and can undo it |
+| **Cleaner** | Removes apps with their files, and finds leftovers, old installers, large files, old project folders, forgotten AI models and what's using your memory |
+| **Tidy Folders** | Sorts loose files in Downloads or on the Desktop, by your own rules or by kind. Shows the plan first, and can undo it |
 | **Disks** | Ejects drives, and names the app that's blocking an eject |
 | **Converter** | Turns HEIC into JPEG, shrinks images, PDFs and videos, and leaves out location data |
 | **Health Check** | One score for storage, memory, CPU, startup items and battery, with fixes |
@@ -153,7 +158,7 @@ Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ig
 | **Ports** | What's listening on each port, from which folder, with a stop button |
 | **Timesheets** | Hours, tokens, commits and meetings per project, as a CSV |
 
-There are also five themes, on Liquid Glass or solid surfaces, and five tracks of background music made live on your Mac. [All features](docs/FEATURES.md) has the details.
+Many of these also work in Apple's **Shortcuts** app, and you can save your settings to a file and load them on another Mac. There are also five themes, on Liquid Glass or solid surfaces, and five tracks of background music made live on your Mac. [All features](docs/FEATURES.md) has the details.
 
 ## Install
 
@@ -169,7 +174,7 @@ Daybench tells you when there's a new version, with a link to the download. When
 
 ### Or build it yourself
 
-This skips the warning and keeps your permissions between updates. You need Apple's command line tools (`xcode-select --install`). There's no Xcode project and no package to fetch, and it takes a couple of minutes.
+This skips the warning and keeps your permissions between updates. You need Apple's command line tools (`xcode-select --install`). There's no Xcode project and nothing else to fetch, and it takes a couple of minutes.
 
 ```bash
 git clone https://github.com/pandeyAmit4/Daybench.git
@@ -194,9 +199,9 @@ On first launch, Daybench lists what it can use and what each permission unlocks
 |---|---|---|
 | Full Disk Access | Screen Time history from before you installed Daybench | Live tracking from now on |
 | Notifications | macOS banners | In-app reminder cards |
-| Screen Recording | Selecting an area of the screen in Text Grab | Reading text from an image or the clipboard |
-| Accessibility | Pasting from history, moving windows, and the ⌘Q and scroll wheel switches | Picking from history copies it, and you press ⌘V |
-| Calendar | Counting your meetings in Timesheets | Timesheets from coding and commits only |
+| Screen Recording | Selecting an area of the screen in Text Grab and Screenshots | Using an image or the clipboard instead |
+| Accessibility | Pasting from history, moving windows, the ⌘Q and scroll wheel switches, and opening the right terminal window when an AI tool is done | Picking from history copies it, and you press ⌘V |
+| Calendar | Your next meetings with a Join button, and counting meetings in Timesheets | No meetings shown, and Timesheets from coding and commits only |
 
 Daybench also **opens at login** from the first launch, so tracking and limits keep working. The same panel has a switch to turn that off, and so does Settings → Permissions. [PRIVACY.md](PRIVACY.md) lists every file it reads and writes.
 
@@ -218,7 +223,7 @@ Daybench also **opens at login** from the first launch, so tracking and limits k
 | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>M</kbd> | Play or pause music |
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings |
 
-You can change or turn off every shortcut that works from any app. The others work while Daybench is in front.
+You can change or turn off every shortcut that works from any app, and add ones for blurring or pinning a screenshot in Settings → Shortcuts. The others work while Daybench is in front.
 
 ## Common questions
 

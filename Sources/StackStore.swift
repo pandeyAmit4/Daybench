@@ -137,7 +137,7 @@ final class StackStore {
         sampleMemory()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-            MainActor.assumeIsolated { StackStore.shared.sampleMemory() }
+            MainActor.assumeIsolated { if Motion.shared.visible { StackStore.shared.sampleMemory() } }
         }
     }
 

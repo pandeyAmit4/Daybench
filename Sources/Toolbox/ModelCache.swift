@@ -163,11 +163,14 @@ struct ModelCacheCard: View {
             }
             Spacer()
             Text(Fmt.bytes(m.size)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+            Button { FilePreview.shared.toggle(m.url) } label: { Image(systemName: "eye") }
+                .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Quick Look (Space)")
             Button { NSWorkspace.shared.activateFileViewerSelecting([m.url]) } label: { Image(systemName: "magnifyingglass") }
                 .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
             Button("Remove…") { ask(m) }.softButton(compact: true)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.035)))
+        .onHover { inside in if inside { CleanerStore.shared.point(at: m.url) } }
     }
 }

@@ -33,7 +33,20 @@ final class UsageStore {
         didSet { Surface.glass = glassSurfaces; UserDefaults.standard.set(glassSurfaces, forKey: "surface.glass") }
     }
 
-    var mode: Mode = .day { didSet { recompute() } }
+    var mode: Mode = UsageStore.initialMode(
+        setupDone: UserDefaults.standard.bool(forKey: "setup.done"),
+        hasFullDiskAccess: AccessProbe.hasFullDiskAccess,
+        savedSource: UsageStore.loadSavedSource(),
+        demo: CommandLine.arguments.contains("--demo")
+    ) { didSet { recompute() } }
+
+    /// New users (and anyone who hasn't connected Screen Time yet) start in the Toolbox, where tools work immediately.
+    nonisolated static func initialMode(setupDone: Bool, hasFullDiskAccess: Bool, savedSource: SourceKind?, demo: Bool) -> Mode {
+        if demo { return .day }
+        if !setupDone { return .toolbox }
+        if hasFullDiskAccess || savedSource == .live { return .day }
+        return .toolbox
+    }
     var selectedDay: Date = Calendar.current.startOfDay(for: Date()) {
         didSet { if !loadedRangeCovers(selectedDay) { Task { await reload() } } else { recompute() } }
     }
@@ -63,7 +76,7 @@ final class UsageStore {
         return SourceKind(rawValue: raw)
     }
     var demo: Bool = CommandLine.arguments.contains("--demo") {
-        didSet { Task { await reload() }; TokenStore.shared.refresh() }
+        didSet { Task { await reload() }; TokenStore.shared.refresh(); Task { await MeetingStore.shared.refreshUpcoming() } }
     }
 
     private(set) var devices: [String] = []
@@ -139,9 +152,10 @@ final class UsageStore {
             MainActor.assumeIsolated {
                 // Reading weeks of logs isn't free, so with no window to show it in, every five minutes is enough.
                 guard let self, Motion.shared.visible || Date().timeIntervalSince(self.lastRefresh) > 290 else { return }
-                Task { await self.reload() }
+                Task { await self.reload(routine: true) }
             }
         }
+        refreshTimer?.tolerance = 5
         Task { await reload() }
     }
 
@@ -167,16 +181,18 @@ final class UsageStore {
         return r.start <= weekStart && r.end > d
     }
 
-    func reload() async {
+    func reload(routine: Bool = false) async {
         reloadID += 1
         let id = reloadID
-        isLoading = true
+        if !routine { isLoading = true }
         hasFullDiskAccess = AccessProbe.hasFullDiskAccess
         let todayStart = cal.startOfDay(for: Date())
         let earliest = min(cal.date(byAdding: .day, value: -27, to: todayStart)!, cal.date(byAdding: .day, value: -13, to: selectedDay)!)
         let range = DateInterval(start: earliest, end: cal.date(byAdding: .day, value: 1, to: max(todayStart, selectedDay))!)
         let demo = self.demo
 
+        // Every source is checked so switching sources never shows stale numbers and falling back to Live recovers automatically.
+        // Unchanged SQLite and Biome stores hit their mtime/size caches without copying or re-reading.
         let results: [(SourceKind, UsageBatch, SourceStatus)] = await Task.detached(priority: .userInitiated) {
             var out: [(SourceKind, UsageBatch, SourceStatus)] = []
             let sources: [UsageSource] = [ScreenTimeSource(), KnowledgeSource(), BiomeSource()]
@@ -185,7 +201,6 @@ final class UsageStore {
                 out.append((s.kind, b, st))
             }
             if demo { out.append((.sample, SampleData.make(range), .ready(1))) }
-            Diagnostics.write(statuses: out.map { ($0.0, $0.2, $0.1.apps.count) }, batches: out.map { ($0.0, $0.1) })
             return out
         }.value
         // A newer reload (another day, sample data switched) has started; its result is the one to show.
@@ -204,6 +219,17 @@ final class UsageStore {
         lastRefresh = Date()
         isLoading = false
         recompute()
+    }
+
+    /// A report for bug reports. It reads far more than the app needs, so it's only written when you ask for it.
+    func writeDiagnostics() async {
+        let statuses: [(SourceKind, SourceStatus, Int)] = SourceKind.allCases.compactMap { k in
+            status[k].map { (k, $0, batches[k]?.apps.count ?? 0) }
+        }
+        let snap = batches.map { ($0.key, $0.value) }
+        await Task.detached(priority: .utility) {
+            Diagnostics.write(statuses: statuses, batches: snap)
+        }.value
     }
 
     private func refreshLive() {

@@ -81,6 +81,7 @@ struct SettingsOverlay: View {
                 .transition(.opacity)
 
             SettingsPanel(showAccess: $showAccess)
+                .padding(20)
                 .transition(.scale(scale: 0.94).combined(with: .opacity).combined(with: .offset(y: 14)))
         }
         .tint(Theme.current.accent)   // overlays sit outside the window's own tint
@@ -108,16 +109,16 @@ private struct SettingsPanel: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: 860, height: 620)
+        .frame(maxWidth: 860, maxHeight: 620)
         .background {
-            if store.glassSurfaces {
+            if Surface.effectiveGlass {
                 Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.25 : 0.55)), in: shape)
             } else {
-                shape.fill(t.cardFill).background(shape.fill(t.base))
+                shape.fill(t.solidFill).background(shape.fill(t.base))
             }
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(t.isLight ? 0.5 : 0.12), lineWidth: 1))
+        .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.12), lineWidth: t.borderWidth))
         .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
         .background {
             // Esc closes.
@@ -372,11 +373,21 @@ private struct GeneralSettings: View {
                         subtitle: "A realistic made-up week, handy for trying the app.") {
                 Toggle("", isOn: Binding(get: { store.demo }, set: { store.demo = $0 })).labelsHidden().toggleStyle(.switch)
             }
+            SettingsRow(symbol: "square.and.arrow.up.on.square", tint: Theme.hex(0x30B0C7), title: "Settings backup",
+                        subtitle: "Themes, shortcuts, limits, Tidy rules and preferences. Clipboard history and usage logs are never included.") {
+                HStack(spacing: 6) {
+                    Button("Export…") { SettingsBackup.exportWithPanel() }.softButton(compact: true)
+                    Button("Import…") { SettingsBackup.importWithPanel() }.softButton(compact: true)
+                }
+            }
             SettingsRow(symbol: "arrow.clockwise", tint: Theme.hex(0x8E8E93), title: "Last updated",
                         subtitle: store.lastRefresh.formatted(date: .omitted, time: .shortened), divider: false) {
                 HStack(spacing: 6) {
                     Button("Diagnostics") {
-                        NSWorkspace.shared.activateFileViewerSelecting([Brand.supportDir.appendingPathComponent("diagnostics.json")])
+                        Task {
+                            await store.writeDiagnostics()
+                            NSWorkspace.shared.activateFileViewerSelecting([Brand.supportDir.appendingPathComponent("diagnostics.json")])
+                        }
                     }
                     .softButton(compact: true)
                     Button("Data Folder") { NSWorkspace.shared.open(Brand.supportDir) }
@@ -491,7 +502,9 @@ private struct AppearanceSettings: View {
                 Choice(symbol: "circle.dotted.circle", title: "Icon only", note: "Smallest, least likely to be hidden",
                        selected: !menuShowsTime) { menuShowsTime = false }
             }
-            SettingsSection(title: "Surfaces", footer: "Liquid Glass lets the background show through cards and buttons. Solid is easier on older Macs.") {
+            SettingsSection(title: "Surfaces", footer: AccessibilityDisplay.shared.reduceTransparency
+                            ? "macOS Reduce Transparency is on, so Daybench is using solid surfaces automatically."
+                            : "Liquid Glass lets the background show through cards and buttons. Solid is easier on older Macs.") {
                 Choice(symbol: "drop.halffull", title: "Liquid Glass", note: "Translucent cards and controls",
                        selected: store.glassSurfaces) { store.glassSurfaces = true }
                 Choice(symbol: "square.fill", title: "Solid", note: "Opaque cards, lighter on the graphics card",

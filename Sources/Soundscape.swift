@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Synchronization
 
 // MARK: - Tracks
 
@@ -138,17 +139,48 @@ final class SoundPlayer {
 // MARK: - Synth
 
 /// All sound is made here, on the audio thread. No allocation after setup; state lives in fixed arrays.
+/// Parameters shared with the main actor use lock-free atomics so the audio render thread never blocks or races.
 final class Synth: @unchecked Sendable {
-    var sampleRate: Float = 48_000
-    var target: Soundscape = .drift
+    private let _sampleRate = Atomic<UInt32>(Float(48_000).bitPattern)
+    private let _target = Atomic<UInt8>(0)
+    private let _wantOn = Atomic<Bool>(false)
+
+    var sampleRate: Float {
+        get { Float(bitPattern: _sampleRate.load(ordering: .relaxed)) }
+        set { _sampleRate.store(newValue.bitPattern, ordering: .relaxed) }
+    }
+    var target: Soundscape {
+        get { Self.track(for: _target.load(ordering: .relaxed)) }
+        set { _target.store(Self.code(for: newValue), ordering: .relaxed) }
+    }
+
+    // Zero-allocation mapping so the audio render thread never builds `Soundscape.allCases`.
+    private static func code(for s: Soundscape) -> UInt8 {
+        switch s {
+        case .drift: 0
+        case .keys: 1
+        case .bells: 2
+        case .rain: 3
+        case .brown: 4
+        }
+    }
+    private static func track(for code: UInt8) -> Soundscape {
+        switch code {
+        case 0: .drift
+        case 1: .keys
+        case 2: .bells
+        case 3: .rain
+        case 4: .brown
+        default: .drift
+        }
+    }
     private var current: Soundscape = .drift
     private var gain: Float = 0          // crossfade between tracks and on start/stop
-    private var wantOn = false
     private var time: Double = 0
     private var rng: UInt64 = 0x9E3779B97F4A7C15
 
-    func fadeIn() { wantOn = true }
-    func fadeOut() { wantOn = false }
+    func fadeIn() { _wantOn.store(true, ordering: .relaxed) }
+    func fadeOut() { _wantOn.store(false, ordering: .relaxed) }
 
     private func rand() -> Float {
         rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
@@ -188,12 +220,15 @@ final class Synth: @unchecked Sendable {
         let buffers = UnsafeMutableAudioBufferListPointer(abl)
         guard buffers.count >= 2, let lp = buffers[0].mData?.assumingMemoryBound(to: Float.self),
               let rp = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return }
-        let dt = 1 / sampleRate
+        let sr = sampleRate
+        let wantOn = _wantOn.load(ordering: .relaxed)
+        let target = self.target
+        let dt = 1 / sr
         let twoPi: Float = 2 * .pi
         for i in 0..<frames {
             // Crossfade: fade out, switch track, fade back in.
             let goal: Float = (wantOn && target == current) ? 1 : 0
-            gain += (goal - gain) / (0.45 * sampleRate)   // about half a second
+            gain += (goal - gain) / (0.45 * sr)   // about half a second
             if gain < 0.002 && target != current {
                 current = target
                 for v in voices.indices { voices[v].age = 1e9 }

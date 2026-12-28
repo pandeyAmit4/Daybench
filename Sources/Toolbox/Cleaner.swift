@@ -36,8 +36,16 @@ final class CleanerStore {
     let files = StorageModel.shared
     let memory = MemoryModel()
     let models = ModelCacheModel()
+    let devJunk = DevJunkModel()
     private(set) var installers: [TrashCandidate]?
+    /// The file currently pointed at in the Cleaner, previewed when the user presses Space.
+    @ObservationIgnored var previewURL: URL?
     @ObservationIgnored private var started = false
+
+    func point(at url: URL) {
+        previewURL = url
+        FilePreview.shared.updateIfOpen(url)
+    }
 
     /// Downloads nobody has opened in 90 days, without the installers that have a list of their own.
     var oldDownloads: [TrashCandidate] {
@@ -59,6 +67,7 @@ final class CleanerStore {
     func openBigFiles() {
         if !files.bigSearched, !files.findingBig { files.findBig() }
         if !models.scanned, !models.scanning { Task { await models.scan() } }
+        if !devJunk.scanned, !devJunk.scanning { Task { await devJunk.scan() } }
     }
     private var lookingForInstallers = false
 
@@ -72,7 +81,9 @@ final class CleanerStore {
     func caption(_ tab: CleanerTab) -> String {
         func size(_ items: [TrashCandidate]) -> String { items.isEmpty ? "Nothing found" : Fmt.bytes(items.reduce(0) { $0 + $1.size }) }
         switch tab {
-        case .apps: return "\(apps.apps.count) apps"
+        case .apps:
+            if apps.measuringSizes { return "\(apps.apps.count) apps · sizing…" }
+            return "\(apps.apps.count) apps"
         case .leftovers:
             let total = leftovers.orphanTotal + leftovers.cacheTotal
             return !leftovers.scanned ? "Looking…" : (total > 0 ? Fmt.bytes(total) : "Nothing found")
@@ -83,21 +94,40 @@ final class CleanerStore {
         case .bigFiles:
             if files.findingBig { return "Looking…" }
             guard files.bigSearched else { return "Open to look" }
-            let hidden = files.hidden.reduce(models.total) { $0 + $1.size }
-            return files.bigFiles.isEmpty && hidden == 0 ? "None over \(Fmt.bytes(files.bigThreshold))" : Fmt.bytes(files.bigFiles.reduce(hidden) { $0 + $1.size })
+            let extra = files.hidden.reduce(models.total + devJunk.total) { $0 + $1.size }
+            return files.bigFiles.isEmpty && extra == 0 ? "None over \(Fmt.bytes(files.bigThreshold))" : Fmt.bytes(files.bigFiles.reduce(extra) { $0 + $1.size })
         case .memory: return memory.used > 0 ? "\(Int((memory.usedShare * 100).rounded()))% in use" : "Measuring…"
+        }
+    }
+
+    func isLoading(_ tab: CleanerTab) -> Bool {
+        switch tab {
+        case .apps: apps.isCalculating
+        case .leftovers: !leftovers.scanned
+        case .oldFiles: lookingForInstallers
+        case .bigFiles: files.findingBig || models.scanning || devJunk.scanning
+        case .memory: memory.used == 0
         }
     }
 }
 
 struct CleanerView: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var store = CleanerStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                ForEach(CleanerTab.allCases) { tab in
-                    BigTab(title: tab.title, caption: store.caption(tab), symbol: tab.symbol, on: store.tab == tab) { store.tab = tab }
+            if narrow {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 8)], spacing: 8) {
+                    ForEach(CleanerTab.allCases) { tab in
+                        BigTab(title: tab.title, caption: store.caption(tab), symbol: tab.symbol, on: store.tab == tab, loading: store.isLoading(tab)) { store.tab = tab }
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(CleanerTab.allCases) { tab in
+                        BigTab(title: tab.title, caption: store.caption(tab), symbol: tab.symbol, on: store.tab == tab, loading: store.isLoading(tab)) { store.tab = tab }
+                    }
                 }
             }
             switch store.tab {
@@ -109,6 +139,7 @@ struct CleanerView: View {
             }
         }
         .onAppear { store.start() }
+        .quickLookOnSpace()
     }
 }
 
@@ -118,6 +149,7 @@ struct BigTab: View {
     var caption: String
     var symbol: String
     var on: Bool
+    var loading = false
     var action: () -> Void
     @State private var hover = false
 
@@ -133,8 +165,15 @@ struct BigTab: View {
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-                    Text(caption).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(on ? ink.opacity(0.85) : Ink.o(0.6))
+                    HStack(spacing: 5) {
+                        if loading {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(on ? ink : t.accent)
+                        }
+                        Text(caption).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(on ? ink.opacity(0.85) : Ink.o(0.6))
+                    }
                 }
                 .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
@@ -304,12 +343,25 @@ struct PickBar: View {
     var body: some View {
         if count > 0 {
             let t = Theme.current
-            HStack(spacing: 14) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(t.accent)
-                Text("\(count) selected · \(Fmt.bytes(size))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.c)
-                Spacer()
-                Button("Clear", action: clear).softButton()
-                Button("Review and Remove…", action: remove).accentButton()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(t.accent)
+                    Text("\(count) selected · \(Fmt.bytes(size))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.c)
+                    Spacer()
+                    Button("Clear", action: clear).softButton()
+                    Button("Review and Remove…", action: remove).accentButton()
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(t.accent)
+                        Text("\(count) selected · \(Fmt.bytes(size))").font(.system(size: 13.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.c)
+                        Spacer()
+                    }
+                    HStack(spacing: 10) {
+                        Button("Clear", action: clear).softButton(compact: true)
+                        Button("Review and Remove…", action: remove).accentButton(compact: true)
+                    }
+                }
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(t.base.opacity(t.isLight ? 0.6 : 0.55)))   // the list scrolls under it
@@ -376,6 +428,8 @@ struct CleanList<Accessory: View>: View {
             }
             Spacer()
             Text(Fmt.bytes(f.size)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+            Button { FilePreview.shared.toggle(f.url) } label: { Image(systemName: "eye") }
+                .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Quick Look (Space)")
             Button { NSWorkspace.shared.activateFileViewerSelecting([f.url]) } label: { Image(systemName: "magnifyingglass") }
                 .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
             Button("Remove…") {
@@ -387,6 +441,7 @@ struct CleanList<Accessory: View>: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.035)))
+        .onHover { inside in if inside { CleanerStore.shared.point(at: f.url) } }
         .help(f.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
     }
 }
@@ -438,12 +493,17 @@ struct OldFilesView: View {
 struct BigFilesView: View {
     @State private var model = StorageModel.shared
     @State private var models = CleanerStore.shared.models
+    @State private var devJunk = CleanerStore.shared.devJunk
     @State private var review: CleanRequest?
     @State private var picks: Set<URL> = []
 
-    /// Everything picked in the three lists.
+    /// Everything picked in the lists.
     private var picked: [TrashCandidate] {
-        (model.bigFiles + models.items.map { $0.candidate(checked: true) } + model.hidden.filter(\.removable).map(\.candidate)).filter { picks.contains($0.id) }
+        (model.bigFiles
+         + devJunk.items.map { $0.candidate() }
+         + models.items.map { $0.candidate(checked: true) }
+         + model.hidden.filter(\.removable).map(\.candidate))
+            .filter { picks.contains($0.id) }
     }
 
     var body: some View {
@@ -456,6 +516,7 @@ struct BigFilesView: View {
                       picks: $picks, review: $review) {
                 BigSizePicker()
             }
+            DevJunkCard(picks: $picks, review: $review)
             ModelCacheCard(picks: $picks, review: $review)
             hidden
             }
@@ -480,6 +541,7 @@ struct BigFilesView: View {
                 picks = []
                 Toast.shared.show(failed.isEmpty ? "Moved \(moved) item\(moved == 1 ? "" : "s") to the Trash. Empty it to get the space back" : "Moved \(moved); \(failed.count) couldn't be moved")
                 model.findBig()
+                if r.items.contains(where: { i in devJunk.items.contains { $0.url == i.url } }) { Task { await devJunk.scan() } }
                 if r.items.contains(where: { $0.url.path.contains("/huggingface/") }) { Task { await CleanerStore.shared.models.scan() } }
                 if r.items.contains(where: { i in model.hidden.contains { $0.url == i.url } }) { model.findHidden() }
             }
@@ -510,6 +572,8 @@ struct BigFilesView: View {
                         }
                         Spacer()
                         Text(Fmt.bytes(f.size)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                        Button { FilePreview.shared.toggle(f.url) } label: { Image(systemName: "eye") }
+                            .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Quick Look (Space)")
                         Button { NSWorkspace.shared.activateFileViewerSelecting([f.url]) } label: { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.plain).foregroundStyle(Ink.o(0.5)).help("Show in Finder")
                         Button("Remove…") {
@@ -520,6 +584,7 @@ struct BigFilesView: View {
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.o(0.035)))
+                    .onHover { inside in if inside { CleanerStore.shared.point(at: f.url) } }
                 }
             }
         }
@@ -631,11 +696,10 @@ struct MemoryView: View {
         ScrollView(.vertical) {
             VStack(spacing: 18) {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 32) {
+                    FlowRow(spacing: 24) {
                         BigStat(value: Fmt.memory(UInt64(max(0, model.used))), caption: "in use of \(Fmt.memory(UInt64(model.total)))")
                         BigStat(value: model.pressure.text, caption: "memory pressure", tint: model.pressure.color)
                         BigStat(value: Fmt.memory(UInt64(max(0, model.swap))), caption: "moved to disk (swap)")
-                        Spacer()
                     }
                     GeometryReader { g in
                         ZStack(alignment: .leading) {

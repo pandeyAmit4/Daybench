@@ -9,11 +9,33 @@
 - AI models that Python tools downloaded from Hugging Face are listed one by one, so you can remove the old ones and keep the rest
 - The app list shows each app's size, and can be sorted by size or by when you last opened it
 - A small mug on the menu bar icon shows that Keep Awake is on
+- Clipboard privacy controls: ignore copies from chosen apps (password managers and Keychain are ignored by default) and optionally clear unpinned items when the Mac locks or sleeps
+- Next meeting with a one-click **Join** button in the menu bar panel, World Clock and the command bar (once Calendar is connected)
+- **Old project folders** in Cleaner → Large files finds stale `node_modules`, Rust `target` and Python virtual environments in projects you haven't touched lately
+- Press **Space** in the Cleaner to Quick Look any file or folder before removing it
+- Filter chips in Clipboard and the floating clipboard bar (All, Text, Images, Links, Pinned)
+- Unit conversions (`120 lb to kg`, `72 f in c`, `24 px to rem`) and link tracking cleanup (`clean link` or pasting a URL) in the command bar
+- **Apple Shortcuts** support via App Intents: Keep Awake, Focus sessions, ambient music, water logging, Tidy Folders, next meeting join, link cleaning, screenshot pin, Text Grab and today's Screen Time summary
+- **Screenshots** tool (blur and pin only): drag boxes to blur or pixelate sensitive details, or pin any screenshot as a floating window on screen (also reachable from Clipboard image rows and optional global shortcuts)
+- **Your own Tidy rules** in Tidy Folders: match loose files by name or extension and route them to a subfolder or any chosen folder on your Mac, with full undo
+- **Settings export & import** in Settings → Data & Access (and the command bar) to back up or move themes, shortcuts, limits, Tidy rules and preferences without exporting clipboard history or usage logs
+- **Active now** strip below the page header showing live running items (Keep Awake, Focus session, ambient music, active AI agents, pinned screenshots, call quiet mode) with one-click stop controls
 
 **Better**
+- **Wellness** tab is cleaner and more interactive: reminder intervals, goals and glass size now live behind a **⚙** button on each card; the stretch library sits behind **Browse 15 stretches**; the water glass is clickable (with Undo right beside it); **Where are you tight?** chips build a targeted stretch routine with its exact duration; 20-20-20 eye rests run inline for 20 seconds both on the Wellness page and right inside eye reminder cards; and a 1-minute **Calm breathing** (4-4-4) reset sits alongside Eyes
+- New users (and anyone who hasn't connected Full Disk Access yet) now start in the **Toolbox**, where tools work right away without needing permissions first
+- The main window can now shrink down to 700 px wide (small enough to snap to half a 13" or 14" MacBook screen), and the menu bar panel scrolls smoothly with Open Daybench and Quit pinned at the bottom
+- Clicking a finished terminal agent card matches the project folder against open terminal and editor window titles (with Accessibility) to raise the exact window
+- Honors macOS **Reduce Transparency** (automatically switching to solid surfaces) and **Increase Contrast** (crisper text and borders)
+- When Claude is done, the card opens that exact chat in the Claude app, whether you click the button, the card or the macOS banner
+- **Clear…** in Storage opens right away, even when the folder is large
+- Sizes in the Cleaner's app list include the files each app keeps, so they match the total you see when you pick one
+- Much less work in the background: only AI logs that changed are read, older Screen Time files are read once, timers slow down when no window can be seen, and pages aren't redrawn while they're hidden
 - Reminder cards are real Liquid Glass, or solid if you chose Solid surfaces, with clearer buttons. The ring around the picture shows how long the card stays
 
 **Fixed**
+- Clicking the "Claude is done" card opened Daybench, and its button often did nothing
+- When the same AI request was logged under two projects, it could switch between them at each refresh
 - Removing an app could also take the settings of another app with a similar ID, such as Antigravity and Antigravity IDE
 - Removing a browser or an editor based on VS Code missed most of its files. Profiles and extensions are listed now, and start unticked
 - Storage ticked every app cache and old download for you. Now you choose, and caches of open apps aren't offered

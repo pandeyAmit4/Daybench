@@ -7,10 +7,39 @@ enum Route: Hashable {
     case tool(ToolID)
 }
 
+private struct NarrowLayoutKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// True when the detail pane is narrow (for example, snapped to half of a 13" or 14" MacBook screen).
+    var narrowLayout: Bool {
+        get { self[NarrowLayoutKey.self] }
+        set { self[NarrowLayoutKey.self] = newValue }
+    }
+}
+
+/// Side-by-side when there is room, stacked when the window is narrow.
+struct AdaptiveColumns<Content: View>: View {
+    @Environment(\.narrowLayout) private var narrow
+    var spacing: CGFloat = 18
+    var equalHeight = true
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if narrow {
+            VStack(spacing: spacing, content: content)
+        } else if equalHeight {
+            HStack(alignment: .top, spacing: spacing, content: content)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(alignment: .top, spacing: spacing, content: content)
+        }
+    }
+}
+
 /// The main window: Apple's split view, so the sidebar and toolbar are the system's own Liquid Glass,
 /// floating over the animated background.
 struct ContentView: View {
     @Environment(UsageStore.self) private var store
+    @State private var a11y = AccessibilityDisplay.shared
     @State private var showAccess = false
     @State private var showSetup = !Permissions.shared.setupDone
 
@@ -31,7 +60,7 @@ struct ContentView: View {
                 IsolatedCosmos(mood: mood, themeID: store.themeID).ignoresSafeArea()
             }
         }
-        .id(store.themeID + (store.glassSurfaces ? "-glass" : "-solid"))
+        .id("\(store.themeID)-\(store.glassSurfaces)-\(a11y.reduceTransparency)-\(a11y.increaseContrast)")
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .tint(theme.accent)
         .overlay {
@@ -59,34 +88,42 @@ struct Detail: View {
     @Environment(UsageStore.self) private var store
     @Binding var showAccess: Bool
     @State private var toolbox = ToolboxStore.shared
+    @State private var detailWidth: CGFloat = 1200
+
+    private var narrow: Bool { detailWidth > 0 && detailWidth < 925 }   // AI & Code needs 860 between its margins
 
     var body: some View {
+        let pad: CGFloat = narrow ? 18 : 30
         VStack(spacing: 0) {
             if fillsWindow {
                 // Split-view tools manage their own scrolling, so each side scrolls on its own.
                 VStack(spacing: 16) {
                     PageHeader()
+                    ActiveNowStrip()
                     page.frame(maxHeight: .infinity, alignment: .top)
                 }
                 .frame(maxWidth: 1360, maxHeight: .infinity, alignment: .top)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 30)
+                .padding(.horizontal, pad)
                 .padding(.bottom, 24)
             } else {
                 ScrollView(.vertical) {
                     VStack(spacing: 18) {
                         PageHeader()
+                        ActiveNowStrip()
                         if store.needsAccess && (store.mode == .day || store.mode == .week) { AccessBanner(showAccess: $showAccess) }
                         page
                     }
                     .frame(maxWidth: 1360)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 30)
+                    .padding(.horizontal, pad)
                     .padding(.bottom, 30)
                 }
                 .scrollIndicators(.automatic)
             }
         }
+        .environment(\.narrowLayout, narrow)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
         .id(pageID)
         .transition(.opacity)
         .animation(.easeOut(duration: 0.2), value: pageID)
@@ -305,20 +342,27 @@ struct Sidebar: View {
 
 struct PageHeader: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
     @State private var toolbox = ToolboxStore.shared
 
     var body: some View {
         let t = Theme.current
-        HStack(alignment: .center, spacing: 14) {
-            if store.mode == .toolbox, let tool = toolbox.open {
-                ToolGlyph(tool: tool, size: 40)
+        let showSwitcher = (store.mode == .day || store.mode == .week) && !store.demo
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                if store.mode == .toolbox, let tool = toolbox.open {
+                    ToolGlyph(tool: tool, size: 40)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: narrow ? 24 : 28, weight: .semibold, design: t.numeralDesign)).foregroundStyle(Ink.c)
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Ink.o(0.5)).lineLimit(2)
+                }
+                Spacer()
+                if showSwitcher && !narrow {
+                    SourceSwitcher()
+                }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 28, weight: .semibold, design: t.numeralDesign)).foregroundStyle(Ink.c)
-                Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Ink.o(0.5)).lineLimit(1)
-            }
-            Spacer()
-            if store.mode == .day || store.mode == .week, !store.demo {
+            if showSwitcher && narrow {
                 SourceSwitcher()
             }
         }
@@ -552,11 +596,15 @@ struct AccessGuide: View {
 }
 
 enum Relauncher {
+    /// Passes the bundle path as a positional argument so special characters in the path are never expanded by the shell.
+    nonisolated static func arguments(for path: String) -> [String] {
+        ["-c", #"sleep 1; /usr/bin/open "$1""#, "--", path]
+    }
+
     static func relaunch() {
-        let path = Bundle.main.bundlePath
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", "sleep 1; /usr/bin/open \"\(path)\""]
+        task.arguments = arguments(for: Bundle.main.bundlePath)
         try? task.run()
         NSApp.terminate(nil)
     }
