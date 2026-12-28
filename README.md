@@ -4,9 +4,7 @@
   <sub>Free · macOS 26 or later · Apple silicon · <a href="#install">opening it the first time</a></sub>
 </p>
 
-<p align="center">
-  <img src="docs/images/hero.webp" width="920" alt="Daybench's Toolbox with 22 tools, the command bar with keep awake typed, and the clipboard bar listing things copied earlier">
-</p>
+https://github.com/user-attachments/assets/346066fb-264e-482b-99ff-9b4a6162ec30
 
 <p align="center">
   <img alt="macOS 26 or later" src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple">
@@ -26,9 +24,13 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-**Daybench is one free app for the small things that go wrong on a Mac:** the text you copied and lost, the full disk nobody can explain, the drive that won't eject, the headphones that take over your mic. It does the everyday part of about twenty separate utilities, in one calm window and a 6.5 MB download.
+**Daybench is one free app for the small things that go wrong on a Mac:** the text you copied and lost, the full disk nobody can explain, the drive that won't eject, the headphones that take over your mic. It does the everyday part of about twenty separate utilities, in one calm window and an 8 MB download.
 
 No account, no ads, no telemetry. What you do stays on your Mac.
+
+<p align="center">
+  <img src="docs/images/hero.webp" width="920" alt="Daybench's Toolbox with 22 tools, the command bar with keep awake typed, and the clipboard bar listing things copied earlier">
+</p>
 
 ## What's bugging you?
 
