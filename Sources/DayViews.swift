@@ -258,7 +258,10 @@ struct WeekCalendar: View {
                 // Hours since midnight to a height in the column.
                 let y = { (t: Double) -> CGFloat in
                     let t = min(Double(hi), max(Double(lo), t)), h = min(23, Int(t))
-                    return top + CGFloat(hours[h] + (hours[h + 1] - hours[h]) * (t - Double(h)) - hours[lo]) * unit
+                    // In steps: as one expression it took GitHub's Mac too long to compile.
+                    let part: Double = (hours[h + 1] - hours[h]) * (t - Double(h))
+                    let passed: Double = hours[h] + part - hours[lo]
+                    return top + CGFloat(passed) * unit
                 }
                 ZStack(alignment: .topLeading) {
                     Canvas { ctx, size in
