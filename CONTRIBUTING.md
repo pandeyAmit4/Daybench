@@ -37,7 +37,7 @@ Interface text is short, plain and specific. Say what will happen ("Moves 3 item
 
 `--fast` skips optimization and compiles only what changed, so it takes seconds. `./install.sh` makes the optimized build and puts it in `/Applications`. Run `Tools/make-signing-identity.sh` once first, or macOS will forget Daybench's permissions after every build.
 
-Before you open a pull request, run `./test.sh`, check that `./build.sh` has no new warnings, and try your change in a dark theme and in Daylight. For screenshots, use sample data:
+Before you open a pull request, run `./test.sh`, check that `./build.sh` has no new warnings, and try your change in both Light and Dark (Settings → Appearance). For screenshots, use sample data:
 
 ```bash
 open -a Daybench --args --demo

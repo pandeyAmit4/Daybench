@@ -156,7 +156,7 @@ struct BigTab: View {
     var body: some View {
         let t = Theme.current
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let ink = on ? (t.isLight ? Color.white : t.base) : t.ink
+        let ink = on ? Color.white : t.ink
         Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: symbol)
@@ -197,9 +197,7 @@ struct BigTab: View {
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             if on {
                 content
-                    .background(shape.fill(t.accent))
-                    .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                    .shadow(color: t.accent.opacity(0.35), radius: 10, y: 3)
+                    .background(shape.fill(t.accentFill))
             } else {
                 content.modifier(TileSurface(tint: t.accent, hover: hover))
             }
@@ -609,6 +607,8 @@ struct MemoryUser: Identifiable, Hashable {
     var name: String
     var bytes: UInt64
     var pid: pid_t? = nil   // the copy you opened yourself, for apps
+    /// Set for apps with windows. Menu bar apps are never in front, so they'd always look unused.
+    var bundleID: String? = nil
     /// More copies of the app, started by a script or another app. They have no windows you can get to.
     var copies: [pid_t] = []
     var starter: String? = nil
@@ -648,7 +648,8 @@ final class MemoryModel {
         pressure = .now()
         let running: [MemoryUser] = NSWorkspace.shared.runningApplications.compactMap { a in
             guard a.activationPolicy != .prohibited, let u = a.bundleURL, u.pathExtension == "app" else { return nil }
-            return MemoryUser(id: u.path, name: a.localizedName ?? u.deletingPathExtension().lastPathComponent, bytes: 0)
+            return MemoryUser(id: u.path, name: a.localizedName ?? u.deletingPathExtension().lastPathComponent, bytes: 0,
+                              bundleID: a.activationPolicy == .regular ? a.bundleIdentifier : nil)
         }.map { (m: MemoryUser) in
             var m = m
             let own = AppCopies.sort(NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == m.id })
@@ -661,6 +662,18 @@ final class MemoryModel {
             let r = await Task.detached(priority: .utility) { Self.group(StackStore.processes(), into: running) }.value
             apps = r.apps
             others = r.others
+        }
+    }
+
+    /// Apps holding over 400 MB that haven't been in front for 45 minutes, with when they last were (nil: not today).
+    /// Says nothing without exact sessions for today, because then it can't know.
+    nonisolated static func idle(_ apps: [MemoryUser], sessions: [UsageSlice], front: String?, now: Date) -> [(app: MemoryUser, last: Date?)] {
+        guard !sessions.isEmpty else { return [] }
+        return apps.compactMap { a in
+            guard let id = a.bundleID, id != front, a.bytes >= 400 << 20 else { return nil }
+            let last = sessions.filter { $0.bundleID == id }.map(\.end).max()
+            if let last, now.timeIntervalSince(last) < 45 * 60 { return nil }
+            return (a, last)
         }
     }
 
@@ -711,6 +724,20 @@ struct MemoryView: View {
                     Text(model.pressure.advice).font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
                 }
                 .glassCard(padding: 22)
+
+                let idle = MemoryModel.idle(model.apps, sessions: UsageStore.shared.today.sessions,
+                                            front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()).filter { !keep($0.app) }
+                if !idle.isEmpty {
+                    ToolCard("Open, but not used for a while", symbol: "moon.zzz") {
+                        Text("The easiest memory to get back. An app can still be busy in the background, like one playing music.")
+                            .font(.system(size: 12)).foregroundStyle(Ink.o(0.55)).fixedSize(horizontal: false, vertical: true)
+                        VStack(spacing: 4) {
+                            ForEach(idle.prefix(4), id: \.app.id) { i in
+                                row(i.app, max(model.apps.first?.bytes ?? 1, 1), note: i.last.map { "last used at \(Fmt.time($0))" } ?? "not used today")
+                            }
+                        }
+                    }
+                }
 
                 ToolCard("Apps using the most memory", symbol: "memorychip") {
                     let most = max(model.apps.first?.bytes ?? 1, 1)
@@ -766,14 +793,19 @@ struct MemoryView: View {
         a.pid.flatMap { NSRunningApplication(processIdentifier: $0) }.flatMap { $0.bundleURL?.path == a.id ? $0 : nil }
     }
 
-    private func row(_ a: MemoryUser, _ most: UInt64) -> some View {
-        // Not Daybench itself, Finder, or helpers that macOS would start again.
-        let keep = a.pid == nil || a.id == Bundle.main.bundlePath || a.id.hasPrefix("/System/Library/") || (a.id.hasPrefix("/System/") && running(a)?.activationPolicy != .regular)
+    /// Not Daybench itself, Finder, or helpers that macOS would start again.
+    private func keep(_ a: MemoryUser) -> Bool {
+        a.pid == nil || a.id == Bundle.main.bundlePath || a.id.hasPrefix("/System/Library/") || (a.id.hasPrefix("/System/") && running(a)?.activationPolicy != .regular)
+    }
+
+    private func row(_ a: MemoryUser, _ most: UInt64, note: String? = nil) -> some View {
+        let keep = keep(a)
         return HStack(spacing: 12) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: a.id)).resizable().frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(a.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if let note { Text(note).font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5)) }
                     Spacer()
                     Text(Fmt.memory(a.bytes)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
                 }

@@ -19,11 +19,12 @@ enum AIHarness: String, Codable, CaseIterable, Sendable {
     }
 
     var color: Color {
-        switch self {
-        case .claudeCode: Theme.hex(0xE8875F)
-        case .codex: Theme.hex(0x5BD6A8)
-        case .antigravity: Theme.hex(0x6E9BFF)
-        case .copilot: Theme.hex(0xB18CFF)
+        let light = Theme.current.isLight
+        return switch self {
+        case .claudeCode: Theme.hex(light ? 0xC8643A : 0xE8875F)
+        case .codex: Theme.hex(light ? 0x1F8F68 : 0x5BC9A0)
+        case .antigravity: Theme.hex(light ? 0x2F6FD0 : 0x6E9BFF)
+        case .copilot: Theme.hex(light ? 0x7A5BB0 : 0xA98FD6)
         }
     }
 

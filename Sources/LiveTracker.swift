@@ -234,12 +234,14 @@ enum SampleData {
         mutating func pick<T>(_ xs: [T]) -> T { xs[min(xs.count - 1, Int(next() * Double(xs.count)))] }
     }
 
+    /// Always a well-filled day, also when you look early in the morning.
+    static var now: Date { max(Date(), Calendar.current.startOfDay(for: Date()).addingTimeInterval(17 * 3600)) }
+
     static func make(_ range: DateInterval) -> UsageBatch {
         let cal = Calendar.current
         var batch = UsageBatch()
         var day = cal.startOfDay(for: range.start)
-        // Always a well-filled day, also when you look early in the morning.
-        let now = max(Date(), cal.startOfDay(for: Date()).addingTimeInterval(17 * 3600))
+        let now = now
         let deep = ["com.apple.dt.Xcode", "com.microsoft.VSCode", "com.microsoft.VSCode", "com.apple.dt.Xcode", "com.google.antigravity"]
         let detour = ["com.google.Chrome", "com.anthropic.claudefordesktop", "com.apple.Safari", "com.apple.Terminal", "com.apple.finder"]
         let comms = ["com.microsoft.Outlook", "com.microsoft.teams2", "net.whatsapp.WhatsApp", "com.microsoft.teams2"]

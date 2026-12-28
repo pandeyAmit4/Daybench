@@ -196,7 +196,7 @@ enum SettingsBackup {
         let d = UserDefaults.standard
         var applied = 0
 
-        if let id = snap.themeID, Theme.all.contains(where: { $0.id == id }) {
+        if let id = Theme.choice(snap.themeID) {
             UsageStore.shared.themeID = id; applied += 1
         }
         if let glass = snap.glassSurfaces {

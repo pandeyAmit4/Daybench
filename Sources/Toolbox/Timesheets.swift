@@ -277,22 +277,31 @@ struct TimesheetView: View {
     @State private var expanded: String?
     @State private var rate: Double = UserDefaults.standard.double(forKey: "timesheet.rate")
 
+    @ViewBuilder private var choices: some View {
+        Picker("", selection: $model.range) {
+            ForEach(TimesheetRange.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden().fixedSize()
+        HStack(spacing: 6) {
+            Text("Hourly rate").font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
+            TextField("0", value: $rate, format: .number).textFieldStyle(.roundedBorder).frame(width: 70)
+                .onChange(of: rate) { UserDefaults.standard.set(rate, forKey: "timesheet.rate") }
+        }
+    }
+
+    private var export: some View {
+        Button { model.export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
+            .accentButton(compact: true)
+            .disabled(model.visible.isEmpty)
+    }
+
     var body: some View {
         let t = Theme.current
         VStack(alignment: .leading, spacing: 16) {
-            FlowRow(spacing: 10) {
-                Picker("", selection: $model.range) {
-                    ForEach(TimesheetRange.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                HStack(spacing: 6) {
-                    Text("Hourly rate").font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
-                    TextField("0", value: $rate, format: .number).textFieldStyle(.roundedBorder).frame(width: 70)
-                        .onChange(of: rate) { UserDefaults.standard.set(rate, forKey: "timesheet.rate") }
-                }
-                Button { model.export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
-                    .accentButton(compact: true)
-                    .disabled(model.visible.isEmpty)
+            if narrow {
+                FlowRow(spacing: 10) { choices; export }
+            } else {
+                HStack(spacing: 14) { choices; Spacer(minLength: 12); export }
             }
 
             FlowRow(spacing: 24) {

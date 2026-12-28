@@ -38,7 +38,7 @@ enum NudgeKind: String, CaseIterable {
         switch self {
         case .water: Theme.current.water
         case .stretch: Category.connect.color
-        case .eyes: Category.work.color
+        case .eyes: Theme.current.eyes
         case .focus: Theme.current.accent
         case .limit: Category.play.color
         case .shield: Category.social.color
@@ -94,7 +94,7 @@ enum NudgeStyle: String, CaseIterable, Codable {
 }
 
 extension Theme {
-    var water: Color { isLight ? Theme.hex(0x2F8FD8) : Theme.hex(0x5CC8FF) }
+    var water: Color { isLight ? Theme.hex(0x1B76BC) : Theme.hex(0x5CC8FF) }
 }
 
 // MARK: - Center
@@ -302,7 +302,7 @@ final class NudgeCenter {
             AgentWatch.shared.open(String(a.dropFirst("open.agent:".count)))
         case "open.ai":
             NudgeCenter.openMain?()
-            UsageStore.shared.mode = .stack
+            StackTab.showActivity()
         case "open.update": UpdateStore.shared.openPage()
         case "open.health":
             NudgeCenter.openMain?()
@@ -551,12 +551,12 @@ private struct NudgeSurface: ViewModifier {
         // A light from above: bright along the top edge, gone by the middle.
         let edge = LinearGradient(colors: [.white.opacity(t.isLight ? 0.7 : 0.28), .white.opacity(t.isLight ? 0.25 : 0.06)], startPoint: .top, endPoint: .bottom)
         // The kind's color glows softly from behind the artwork instead of outlining the card.
-        let glow = RadialGradient(colors: [tint.opacity(t.isLight ? 0.14 : 0.18), .clear], center: UnitPoint(x: 0.1, y: 0.2), startRadius: 0, endRadius: 210)
+        let glow = RadialGradient(colors: [tint.opacity(t.stars ? 0.18 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.2), startRadius: 0, endRadius: 210)
         if Surface.effectiveGlass {
             content
                 .background(shape.fill(glow))
                 // macOS limits how dark tinted glass gets, so over a white page the text needs this too.
-                .background(shape.fill(t.base.opacity(t.isLight ? 0.35 : 0.42)))
+                .background(shape.fill(t.base.opacity(t.isLight ? 0.7 : 0.42)))
                 .glassEffect(.regular.tint(t.base.opacity(0.5)), in: shape)
                 .overlay(shape.strokeBorder(Surface.highContrast ? AnyShapeStyle(t.borderStroke) : AnyShapeStyle(edge), lineWidth: t.borderWidth).allowsHitTesting(false))
         } else {
@@ -600,7 +600,7 @@ struct NudgeButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: 12.5, weight: .semibold))
                 .lineLimit(1)
-                .foregroundStyle(tint == nil ? t.ink : (t.isLight ? Color.white : t.base))
+                .foregroundStyle(tint == nil ? t.ink : Theme.text(on: tint ?? t.accent))
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 32)
                 .background(Capsule().fill(tint ?? Ink.o(hover ? 0.19 : 0.12)))
@@ -618,10 +618,9 @@ struct NudgeButtonStyle: ButtonStyle {
 struct TintButtonStyle: ButtonStyle {
     var tint: Color
     func makeBody(configuration: Configuration) -> some View {
-        let t = Theme.current
         configuration.label
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(t.isLight ? Color.white : t.base)
+            .foregroundStyle(Theme.text(on: tint))
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(Capsule().fill(tint))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)

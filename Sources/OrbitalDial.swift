@@ -1,22 +1,18 @@
 import SwiftUI
 
-/// The 24-hour orbital dial: each hour is a luminous wedge whose length is the time used in that hour,
-/// stacked by category. Top apps orbit inside as planets.
+/// The 24-hour dial: each hour is a wedge whose length is the time used in that hour, stacked by category.
+/// A thin outline shows your usual day, so you can see where this one differs.
 struct DialStage: View {
     @Environment(UsageStore.self) private var store
     @State private var reveal: Double = 0
     @State private var hoverHour: Int?
-    @State private var hoverPlanet: String?
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                OrbitalDial(stats: store.day, highlight: store.selectedApp, isToday: store.isToday, reveal: reveal, hoverHour: $hoverHour)
+                OrbitalDial(stats: store.day, highlight: store.selectedApp, usual: store.usualHours, isToday: store.isToday, reveal: reveal, hoverHour: $hoverHour)
                     .frame(width: side, height: side)
-                Planets(apps: Array(store.day.apps.prefix(7)), total: store.day.total, radius: side * 0.222, hover: $hoverPlanet)
-                    .frame(width: side, height: side)
-                    .opacity(reveal)
                 centerReadout(side: side)
                     .allowsHitTesting(false)
             }
@@ -39,7 +35,7 @@ struct DialStage: View {
     private func centerReadout(side: CGFloat) -> some View {
         let catalog = AppCatalog.shared
         VStack(spacing: 6) {
-            if let id = hoverPlanet ?? (hoverHour == nil ? store.selectedApp : nil), let app = store.day.app(id) {
+            if hoverHour == nil, let id = store.selectedApp, let app = store.day.app(id) {
                 Text(catalog.name(for: id))
                     .font(.system(size: side * 0.03, weight: .semibold, design: Theme.current.numeralDesign))
                     .foregroundStyle(app.category.color)
@@ -47,16 +43,18 @@ struct DialStage: View {
                 Text("\(Int((app.seconds / max(store.day.total, 1) * 100).rounded()))% of the day · \(app.sessions) session\(app.sessions == 1 ? "" : "s")")
                     .font(.system(size: side * 0.021, weight: .medium, design: Theme.current.numeralDesign))
                     .foregroundStyle(Ink.o(0.55))
-                if hoverPlanet == nil {
-                    Text("Click its icon again for the whole day")
-                        .font(.system(size: side * 0.017, weight: .medium))
-                        .foregroundStyle(Ink.o(0.4))
-                }
+                Text("Click it again in the list for the whole day")
+                    .font(.system(size: max(10, side * 0.019)))
+                    .foregroundStyle(Ink.o(0.45))
             } else if let h = hoverHour {
                 Text(Fmt.hour(h) + " – " + Fmt.hour((h + 1) % 24))
                     .font(.system(size: side * 0.024, weight: .semibold, design: Theme.current.numeralDesign))
                     .foregroundStyle(Ink.o(0.6))
                 BigDuration(seconds: store.day.hourTotal(h), size: side * 0.085)
+                if store.usualHours.count == 24 {
+                    Text(store.usualHours[h] >= 60 ? "usually \(Fmt.duration(store.usualHours[h]))" : "usually nothing")
+                        .font(.system(size: max(10.5, side * 0.021))).foregroundStyle(Ink.o(0.5))
+                }
                 let tops = store.day.apps.filter { $0.hourly[h] > 30 }.sorted { $0.hourly[h] > $1.hourly[h] }.prefix(3)
                 HStack(spacing: 6) {
                     ForEach(Array(tops), id: \.bundleID) { a in
@@ -69,30 +67,24 @@ struct DialStage: View {
                         .foregroundStyle(first.category.color)
                 }
             } else {
-                Text(store.isToday ? "SCREEN TIME TODAY" : "SCREEN TIME")
-                    .font(.system(size: side * 0.017, weight: .semibold))
-                    .tracking(2.2)
+                Text(store.isToday ? "Screen time today" : "Screen time")
+                    .font(.system(size: max(11.5, side * 0.023), weight: .medium))
                     .foregroundStyle(Ink.o(0.5))
-                BigDuration(seconds: store.day.total * reveal, size: side * 0.1)
-                if let delta = store.deltaVsAverage, store.day.total > 0 {
-                    let pct = Int((abs(delta) * 100).rounded())
-                    let up = delta >= 0
-                    let tint = pct == 0 ? Ink.o(0.6) : (up ? Category.play.color : Category.connect.color)
-                    HStack(spacing: 4) {
-                        Image(systemName: pct == 0 ? "equal" : (up ? "arrow.up.right" : "arrow.down.right"))
-                        Text(pct == 0 ? "Same as your 7-day avg" : "\(pct)% vs 7-day avg")
+                BigDuration(seconds: store.day.total * reveal, size: side * 0.118)
+                if store.usualTotal >= 5 * 60 {
+                    Text("usually \(Fmt.duration(store.usualTotal))\(store.isToday ? " by now" : "")")
+                        .font(.system(size: max(11.5, side * 0.024), weight: .medium)).foregroundStyle(Ink.o(0.65))
+                    HStack(spacing: 6) {
+                        Capsule().fill(Ink.o(0.75)).frame(width: 14, height: 1.5)
+                        Text("your usual day").font(.system(size: max(10, side * 0.019)))
                     }
-                    .font(.system(size: side * 0.019, weight: .semibold, design: Theme.current.numeralDesign))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(tint.opacity(0.14)))
+                    .foregroundStyle(Ink.o(0.45))
                 }
             }
         }
-        .frame(width: side * 0.3)
+        .frame(width: side * 0.4)
         .multilineTextAlignment(.center)
         .animation(.smooth(duration: 0.25), value: hoverHour)
-        .animation(.smooth(duration: 0.25), value: hoverPlanet)
         .animation(.smooth(duration: 0.25), value: store.selectedApp)
     }
 }
@@ -124,6 +116,7 @@ struct BigDuration: View {
 struct OrbitalDial: View, Animatable {
     let stats: DayStats
     let highlight: String?
+    let usual: [TimeInterval]
     let isToday: Bool
     var reveal: Double
     @Binding var hoverHour: Int?
@@ -137,12 +130,13 @@ struct OrbitalDial: View, Animatable {
         GeometryReader { geo in
             let size = min(geo.size.width, geo.size.height)
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let base = size * 0.30
-            let maxLen = size * 0.135
+            let base = size * 0.24
+            let maxLen = size * 0.19
             ZStack {
                 Canvas { ctx, _ in
                     drawGuides(&ctx, center: center, size: size, base: base, maxLen: maxLen)
                     drawWedges(&ctx, center: center, base: base, maxLen: maxLen)
+                    drawUsual(&ctx, center: center, base: base, maxLen: maxLen)
                     drawLabels(&ctx, center: center, size: size, base: base, maxLen: maxLen)
                 }
                 if isToday {
@@ -250,6 +244,22 @@ struct OrbitalDial: View, Animatable {
         }
     }
 
+    /// The usual height of each hour: a line across the wedge, with a faint fill where this day hasn't reached it.
+    private func drawUsual(_ ctx: inout GraphicsContext, center: CGPoint, base: CGFloat, maxLen: CGFloat) {
+        guard usual.count == 24 else { return }
+        for h in 0..<24 where usual[h] >= 60 {
+            let a0 = angle(Double(h)) + 0.014, a1 = angle(Double(h + 1)) - 0.014
+            let r = base + 3 + maxLen * CGFloat(min(usual[h], 3600) / 3600)
+            let used = base + 3 + maxLen * CGFloat(min(stats.hourTotal(h), 3600) / 3600)
+            if r > used {
+                ctx.fill(sector(center: center, r0: used, r1: r, a0: a0, a1: a1), with: .color(Ink.o(0.07 * reveal)))
+            }
+            var line = Path()
+            line.addArc(center: center, radius: r, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+            ctx.stroke(line, with: .color(Ink.o(0.75).opacity(reveal)), lineWidth: 1.5)
+        }
+    }
+
     private func drawLabels(_ ctx: inout GraphicsContext, center: CGPoint, size: CGFloat, base: CGFloat, maxLen: CGFloat) {
         let rLabel = base + maxLen + size * 0.042
         for h in stride(from: 0, to: 24, by: 3) {
@@ -257,9 +267,9 @@ struct OrbitalDial: View, Animatable {
             let pt = CGPoint(x: center.x + cos(a) * rLabel, y: center.y + sin(a) * rLabel)
             let label: String
             switch h {
-            case 0: label = "MIDNIGHT"
-            case 12: label = "NOON"
-            default: label = Fmt.shortHour(h).uppercased()
+            case 0: label = "Midnight"
+            case 12: label = "Noon"
+            default: label = Fmt.shortHour(h)
             }
             let isHover = hoverHour.map { $0 / 3 == h / 3 } ?? false
             let text = Text(label)
@@ -270,7 +280,7 @@ struct OrbitalDial: View, Animatable {
     }
 }
 
-/// A small comet that marks the current time on today's dial.
+/// Marks the current time on today's dial: a dot, with a comet's tail against a night sky.
 struct NowComet: View {
     var center: CGPoint
     var radius: CGFloat
@@ -280,11 +290,12 @@ struct NowComet: View {
         TimelineView(.everyMinute) { tl in
             Canvas { ctx, _ in
                 let cal = Calendar.current
-                let comps = cal.dateComponents([.hour, .minute, .second], from: tl.date)
+                let comps = cal.dateComponents([.hour, .minute, .second], from: max(tl.date, UsageStore.shared.clock))
                 let hours = Double(comps.hour ?? 0) + Double(comps.minute ?? 0) / 60 + Double(comps.second ?? 0) / 3600
                 let a = hours / 24 * 2 * .pi - .pi / 2
-                // tail
-                let steps = 26
+                let sky = Theme.current.stars
+                // tail, only against a night sky
+                let steps = sky ? 26 : 0
                 for i in 0..<steps {
                     let k = Double(i) / Double(steps)
                     let aa = a - (1 - k) * 0.42
@@ -294,7 +305,7 @@ struct NowComet: View {
                     ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Ink.c))
                 }
                 let head = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius)
-                ctx.opacity = 0.35
+                ctx.opacity = sky ? 0.35 : 0
                 let g = 12.0
                 ctx.fill(Path(ellipseIn: CGRect(x: head.x - g, y: head.y - g, width: g * 2, height: g * 2)),
                          with: .radialGradient(Gradient(colors: [Ink.c, .clear]), center: head, startRadius: 0, endRadius: g))
@@ -303,67 +314,6 @@ struct NowComet: View {
             }
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// Top apps as glowing planets around an inner orbit.
-struct Planets: View {
-    @Environment(UsageStore.self) private var store
-    var apps: [AppUsage]
-    var total: TimeInterval
-    var radius: CGFloat
-    @Binding var hover: String?
-
-    var body: some View {
-        GeometryReader { geo in
-            let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            ZStack {
-                Circle()
-                    .stroke(Ink.o(0.08), style: StrokeStyle(lineWidth: 1, dash: [2, 6]))
-                    .frame(width: radius * 2, height: radius * 2)
-                    .position(c)
-                ForEach(Array(apps.enumerated()), id: \.element.bundleID) { i, app in
-                    let n = Double(max(apps.count, 1))
-                    let a = Double(i) / n * 2 * .pi - .pi / 2
-                    let share = total > 0 ? app.seconds / total : 0
-                    let d = radius * (0.19 + 0.3 * CGFloat(sqrt(share)))
-                    let hovered = hover == app.bundleID
-                    let selected = store.selectedApp == app.bundleID
-                    // Hover and tap go on the planet itself, before .position: after it they'd cover the whole dial.
-                    Planet(app: app, diameter: d, hovered: hovered || selected)
-                        .contentShape(Circle())
-                        .onHover { inside in
-                            withAnimation(.spring(duration: 0.3)) { hover = inside ? app.bundleID : (hover == app.bundleID ? nil : hover) }
-                        }
-                        .onTapGesture {
-                            withAnimation(.smooth) { store.selectedApp = selected ? nil : app.bundleID }
-                        }
-                        .help(selected ? "Click to show the whole day" : "Click to follow \(AppCatalog.shared.name(for: app.bundleID)) on the dial")
-                        .position(x: c.x + cos(a) * radius, y: c.y + sin(a) * radius)
-                }
-            }
-        }
-    }
-}
-
-struct Planet: View {
-    var app: AppUsage
-    var diameter: CGFloat
-    var hovered: Bool
-
-    var body: some View {
-        let c = app.category.color
-        ZStack {
-            Circle()
-                .fill(Theme.current.base.opacity(0.92))
-                .overlay(Circle().fill(c.opacity(hovered ? 0.28 : 0.16)))
-                .overlay(Circle().strokeBorder(c, lineWidth: hovered ? 2.5 : 1.5))
-                .frame(width: diameter, height: diameter)
-            AppIcon(id: app.bundleID, size: diameter * 0.72)
-        }
-        .scaleEffect(hovered ? 1.22 : 1)
-        .shadow(color: .black.opacity(0.35), radius: 3, y: 1.5)
-        .contentShape(Circle())
     }
 }
 

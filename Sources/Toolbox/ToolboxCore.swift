@@ -24,11 +24,11 @@ enum ToolSection: String, CaseIterable {
     }
     var tint: Color {
         switch self {
-        case .everyday: Theme.hex(0x7C8CFF)
-        case .desk: Theme.hex(0xF5A524)
-        case .files: Theme.hex(0x2FBF9B)
-        case .care: Theme.hex(0xFF7A9A)
-        case .dev: Theme.hex(0x4FA8FF)
+        case .everyday: Theme.hex(0x4A7FC9)
+        case .desk: Theme.hex(0xB9791F)
+        case .files: Theme.hex(0x2F8F70)
+        case .care: Theme.hex(0xBF5B78)
+        case .dev: Theme.hex(0x667386)
         }
     }
 }
@@ -51,8 +51,8 @@ struct ToolInfo {
 enum ToolID: String, CaseIterable, Identifiable, Codable {
     case keepAwake, clipboard, screenshots, textGrab, colorPicker
     case windows, sound, input, worldClock
-    case storage, tidy, disks, converter
     case cleaner = "uninstaller"   // its first name, kept so pins from before still work
+    case storage, tidy, disks, converter
     case health, startup, battery, quickFixes
     case pulse, network, ports, timesheets
 
@@ -316,8 +316,8 @@ struct ToolboxScreen: View {
                     let tools = matches.filter { $0.section == section }
                     if !tools.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label(section.rawValue.uppercased(), systemImage: section.symbol)
-                                .font(.system(size: 11, weight: .semibold)).tracking(1.6)
+                            Label(section.rawValue, systemImage: section.symbol)
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Ink.o(0.5))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
                                 ForEach(tools) { ToolTile(tool: $0) }
@@ -351,8 +351,7 @@ struct ToolGlyph: View {
             .font(.system(size: size * 0.44, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(shape.fill(LinearGradient(colors: [tool.tint, tool.tint.mix(with: .black, by: 0.28)], startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 1))
+            .background(shape.fill(tool.tint))
     }
 }
 
@@ -384,7 +383,7 @@ struct ToolTile: View {
                     Text(tool.blurb).font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                     if let s = box.status(tool) {
-                        Text(s).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(tool.tint).lineLimit(1)
+                        Text(s).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.o(0.75)).lineLimit(1)
                     }
                 }
             }
@@ -412,13 +411,13 @@ struct TileSurface: ViewModifier {
     func body(content: Content) -> some View {
         let t = Theme.current
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        if Surface.effectiveGlass {
+        if Surface.glassCards {
             content
                 .glassEffect(.regular.tint(hover ? tint.opacity(0.22) : t.glassTint).interactive(), in: shape)
                 .overlay(Surface.highContrast ? shape.strokeBorder(hover ? tint : t.borderStroke, lineWidth: t.borderWidth) : nil)
         } else {
             content
-                .background(shape.fill(t.solidFill).shadow(color: .black.opacity(hover ? 0.3 : 0.15), radius: hover ? 10 : 4, y: hover ? 5 : 2))
+                .background(shape.fill(t.solidFill).shadow(color: t.cardShadow, radius: hover ? 10 : 4, y: hover ? 4 : 2))
                 .overlay(shape.strokeBorder(hover ? tint.opacity(Surface.highContrast ? 0.9 : 0.6) : t.borderStroke, lineWidth: t.borderWidth))
         }
     }
@@ -539,9 +538,9 @@ private struct ToastLabel: View {
     var body: some View {
         Label(message, systemImage: "checkmark.circle.fill")
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(Theme.current.isLight ? Color.white : Theme.current.base)
+            .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(Capsule().fill(Theme.current.accent))
+            .background(Capsule().fill(Theme.current.accentFill))
             .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
     }
 }
@@ -736,10 +735,10 @@ struct TrashReviewSheet: View {
                             Text("Moving to Trash…")
                         }
                     } else {
-                        Text(chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) to Trash · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.size }))")
+                        Label(chosen.isEmpty ? "Move to Trash" : "Move \(chosen.count) to Trash · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.size }))", systemImage: "trash")
                     }
                 }
-                .accentButton(compact: true)
+                .dangerButton(compact: true)
                 .disabled(chosen.isEmpty || working)
             }
         }

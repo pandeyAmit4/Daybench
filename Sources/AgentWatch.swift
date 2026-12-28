@@ -407,7 +407,7 @@ struct AgentsCard: View {
                         Text("1 minute").tag(1); Text("2 minutes").tag(2); Text("5 minutes").tag(5); Text("15 minutes").tag(15)
                     }
                 } label: { Image(systemName: watch.enabled ? "bell" : "bell.slash") }
-                    .menuStyle(.button).buttonStyle(.glass).tint(nil).controlSize(.small).fixedSize()
+                    .menuStyle(.button).softButton(compact: true).fixedSize()
                     .help("When to tell you").accessibilityLabel("Agent notifications")
             }
             AgentList()

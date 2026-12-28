@@ -111,14 +111,14 @@ private struct SettingsPanel: View {
         }
         .frame(maxWidth: 860, maxHeight: 620)
         .background {
-            if Surface.effectiveGlass {
+            if Surface.glassCards {
                 Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.25 : 0.55)), in: shape)
             } else {
                 shape.fill(t.solidFill).background(shape.fill(t.base))
             }
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.12), lineWidth: t.borderWidth))
+        .overlay(shape.strokeBorder(Surface.highContrast || !Surface.glassCards ? t.borderStroke : Color.white.opacity(0.12), lineWidth: t.borderWidth))
         .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
         .background {
             // Esc closes.
@@ -225,7 +225,7 @@ struct SettingsSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(1.1)
+                Text(title).font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Ink.o(0.45)).padding(.leading, 4)
             }
             VStack(spacing: 0) { content }
@@ -321,7 +321,7 @@ private struct GeneralSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSection(title: "Default source",
-                            footer: "Daybench opens with this. To compare sources without changing it, use the switcher at the top of Today and Week.") {
+                            footer: "Daybench opens with this. To compare sources without changing it, use the Data source menu at the top of Today and Week.") {
                 sourceChoice(nil)
                 ForEach([SourceKind.screenTime, .knowledge, .biome, .live], id: \.self) { sourceChoice($0) }
             }
@@ -504,10 +504,10 @@ private struct AppearanceSettings: View {
             }
             SettingsSection(title: "Surfaces", footer: AccessibilityDisplay.shared.reduceTransparency
                             ? "macOS Reduce Transparency is on, so Daybench is using solid surfaces automatically."
-                            : "Liquid Glass lets the background show through cards and buttons. Solid is easier on older Macs.") {
-                Choice(symbol: "drop.halffull", title: "Liquid Glass", note: "Translucent cards and controls",
+                            : "In Light and Dark, cards and most buttons are always solid; glass is for the toolbar, main buttons and reminders. Solid is easier on older Macs.") {
+                Choice(symbol: "drop.halffull", title: "Liquid Glass", note: "Translucent controls, and cards in Crimson and Eclipse",
                        selected: store.glassSurfaces) { store.glassSurfaces = true }
-                Choice(symbol: "square.fill", title: "Solid", note: "Opaque cards, lighter on the graphics card",
+                Choice(symbol: "square.fill", title: "Solid", note: "Nothing is see-through; lighter on the graphics card",
                        selected: !store.glassSurfaces) { store.glassSurfaces = false }
             }
         }

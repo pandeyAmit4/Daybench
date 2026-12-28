@@ -101,6 +101,7 @@ struct DaybenchApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(width: 1480, height: 960)
         .commands {
+            SidebarCommands()
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     NudgeCenter.openMain?()

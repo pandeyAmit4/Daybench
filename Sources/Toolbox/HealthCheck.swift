@@ -200,9 +200,7 @@ struct HealthCheckView: View {
                 ZStack {
                     Circle().stroke(Ink.o(0.08), lineWidth: 12)
                     Circle().trim(from: 0, to: CGFloat(model.score) / 100)
-                        .stroke(AngularGradient(colors: [Category.play.color, Category.social.color, Category.connect.color], center: .center,
-                                                startAngle: .degrees(0), endAngle: .degrees(360 * Double(model.score) / 100)),
-                                style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                        .stroke(t.accent, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(model.findings.isEmpty ? "–" : "\(model.score)")

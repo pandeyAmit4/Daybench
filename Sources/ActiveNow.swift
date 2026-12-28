@@ -47,7 +47,7 @@ enum ActiveNow {
     }
 }
 
-/// Compact strip below the page header showing what Daybench is actively running right now.
+/// One line of chips below the page header showing what Daybench is actively running right now.
 /// Renders nothing when all live activities are idle.
 struct ActiveNowStrip: View {
     @Environment(UsageStore.self) private var store
@@ -66,7 +66,8 @@ struct ActiveNowStrip: View {
             awakeRemaining: awake.remaining,
             focusRemaining: focusLeft,
             musicTrack: player.isPlaying ? player.track.title : nil,
-            workingAgents: working,
+            // AI & Code lists the agents itself. Its whole page, not only that tab: the tabs would jump as you switch.
+            workingAgents: store.mode == .stack ? 0 : working,
             pinnedShots: shots.pins.count,
             quietOnCall: calls.isQuiet
         )
@@ -76,9 +77,8 @@ struct ActiveNowStrip: View {
         let list = items
         if !list.isEmpty {
             HStack(alignment: .center, spacing: 8) {
-                Text("ACTIVE NOW")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(1.3)
+                Text("Active now")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Ink.o(0.45))
                     .fixedSize()
                 FlowRow(spacing: 6) {
@@ -87,18 +87,6 @@ struct ActiveNowStrip: View {
                     }
                 }
                 Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                if Surface.effectiveGlass {
-                    shape.fill(Ink.o(0.05))
-                        .overlay(shape.strokeBorder(Surface.highContrast ? Theme.current.borderStroke : Ink.o(0.10), lineWidth: Theme.current.borderWidth))
-                } else {
-                    shape.fill(Theme.current.solidFill)
-                        .overlay(shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth))
-                }
             }
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
@@ -120,7 +108,7 @@ struct ActiveNowStrip: View {
         case .keepAwake: ToolboxStore.shared.show(.keepAwake)
         case .focus: store.mode = .tools
         case .music: store.openSettings(.music)
-        case .agents: store.mode = .stack
+        case .agents: StackTab.showActivity()
         case .pinnedShots: ToolboxStore.shared.show(.screenshots)
         case .call: store.openSettings(.reminders)
         }

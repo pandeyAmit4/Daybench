@@ -295,7 +295,7 @@ struct ClipboardView: View {
                     Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30)
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Theme.current.accentFill)
                 .fixedSize()
                 .disabled(!clip.enabled)
             }
@@ -340,7 +340,7 @@ struct ClipboardView: View {
                             Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30)
                         }
                         .labelsHidden()
-                        .pickerStyle(.segmented)
+                        .pickerStyle(.segmented).tint(Theme.current.accentFill)
                         .fixedSize()
                         .disabled(!clip.enabled)
                     }

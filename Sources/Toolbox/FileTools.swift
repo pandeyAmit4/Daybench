@@ -1135,7 +1135,7 @@ struct QuickFixesView: View {
                             Picker("", selection: $shotFormat) {
                                 Text("PNG").tag("png"); Text("JPG").tag("jpg"); Text("HEIC").tag("heic"); Text("PDF").tag("pdf")
                             }
-                            .labelsHidden().pickerStyle(.segmented).frame(width: 220)
+                            .labelsHidden().pickerStyle(.segmented).tint(Theme.current.accentFill).frame(width: 220)
                             .onChange(of: shotFormat) {
                                 Task {
                                     _ = await Shell.run("/usr/bin/defaults", ["write", "com.apple.screencapture", "type", shotFormat])
@@ -1179,7 +1179,7 @@ struct QuickFixesView: View {
                 if model.running == title { ProgressView().controlSize(.small) }
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 70, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 70, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.o(0.045)))
             .contentShape(Rectangle())
         }

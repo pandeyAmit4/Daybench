@@ -63,8 +63,12 @@ struct WrappedStats {
 }
 
 struct WrappedCard: View {
+    static let size = CGSize(width: 540, height: 760)
     var s: WrappedStats
     var theme: Theme
+
+    /// The card is always dark, so it uses the dark look's colors in the light one.
+    static var theme: Theme { Theme.current.isLight ? .dark : Theme.current }
 
     var body: some View {
         let accent = theme.accent
@@ -73,7 +77,7 @@ struct WrappedCard: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("MY WEEK, WRAPPED").font(.system(size: 13, weight: .heavy)).tracking(3).foregroundStyle(accent)
+                        Text("My week, wrapped").font(.system(size: 17, weight: .bold)).foregroundStyle(accent)
                         Text(s.range).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
@@ -99,7 +103,7 @@ struct WrappedCard: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("TOP APPS").font(.system(size: 11, weight: .heavy)).tracking(2).foregroundStyle(.white.opacity(0.5))
+                    Text("Top apps").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
                     ForEach(Array(s.topApps.enumerated()), id: \.offset) { i, a in
                         HStack(spacing: 12) {
                             Text("\(i + 1)").font(.system(size: 22, weight: .bold, design: theme.numeralDesign)).foregroundStyle(accent).frame(width: 24)
@@ -139,12 +143,17 @@ struct WrappedCard: View {
             }
             .padding(36)
         }
-        .frame(width: 540, height: 760)
+        .frame(width: Self.size.width, height: Self.size.height)
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .environment(\.colorScheme, .dark)
     }
 
+    @ViewBuilder
     private var background: some View {
+        if theme.stars { sky } else { theme.base }
+    }
+
+    private var sky: some View {
         ZStack {
             Color(red: 0.03, green: 0.03, blue: 0.07)
             RadialGradient(colors: [theme.glows[0].opacity(0.55), .clear], center: .topTrailing, startRadius: 10, endRadius: 520)
@@ -164,7 +173,7 @@ struct WrappedCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value).font(.system(size: 30, weight: .bold, design: theme.numeralDesign)).foregroundStyle(.white).monospacedDigit()
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(caption.uppercased()).font(.system(size: 10.5, weight: .heavy)).tracking(1.5).foregroundStyle(.white.opacity(0.55))
+            Text(caption).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.55))
             Text(note).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
         }
         .padding(16)
@@ -180,45 +189,53 @@ struct WrappedOverlay: View {
     @State private var image: NSImage?
 
     var body: some View {
-        let card = WrappedCard(s: stats, theme: Theme.current)
+        let card = WrappedCard(s: stats, theme: WrappedCard.theme)
         ZStack {
             Rectangle().fill(.ultraThinMaterial).opacity(0.6).overlay(Color.black.opacity(0.45)).ignoresSafeArea()
                 .onTapGesture { close() }
-            HStack(alignment: .center, spacing: 28) {
-                card.shadow(color: .black.opacity(0.5), radius: 40, y: 20)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Your week, wrapped").font(.system(size: 24, weight: .semibold))
-                    Text("Share it anywhere. App names are included; project names and anything private are not.")
-                        .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).fixedSize(horizontal: false, vertical: true)
-                    if let img = image {
-                        ShareLink(item: Image(nsImage: img), preview: SharePreview("My week on \(Brand.name)", image: Image(nsImage: img))) {
-                            Label("Share…", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+            GeometryReader { geo in
+                // Smaller in a small window, so the card and the buttons beside it always fit.
+                let full = WrappedCard.size
+                let scale = max(0.3, min(1, (geo.size.width - 270 - 28 - 40) / full.width, (geo.size.height - 40) / full.height))
+                HStack(alignment: .center, spacing: 28) {
+                    card.scaleEffect(scale).frame(width: full.width * scale, height: full.height * scale)
+                        .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Your week, wrapped").font(.system(size: 24, weight: .semibold))
+                        Text("Share it anywhere. App names are included; project names and anything private are not.")
+                            .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).fixedSize(horizontal: false, vertical: true)
+                        if let img = image {
+                            ShareLink(item: Image(nsImage: img), preview: SharePreview("My week on \(Brand.name)", image: Image(nsImage: img))) {
+                                Label("Share…", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                            }
+                            .accentButton()
+                            Button { copy(img) } label: { Label("Copy Image", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
+                                .softButton()
+                            Button { save(img) } label: { Label("Save PNG…", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
+                                .softButton()
                         }
-                        .accentButton()
-                        Button { copy(img) } label: { Label("Copy Image", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
-                            .softButton()
-                        Button { save(img) } label: { Label("Save PNG…", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
-                            .softButton()
+                        Spacer().frame(height: 10)
+                        Button("Close") { close() }.softButton().keyboardShortcut(.cancelAction)
                     }
-                    Spacer().frame(height: 10)
-                    Button("Close") { close() }.softButton().keyboardShortcut(.cancelAction)
-                }
-                .padding(22)
-                .frame(width: 270)
-                .background {
-                    let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    if Surface.effectiveGlass {
-                        Color.clear.glassEffect(.regular.tint(Theme.current.base.opacity(0.5)), in: shape)
-                            .overlay(Surface.highContrast ? shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth) : nil)
-                    } else {
-                        shape.fill(Theme.current.solidFill)
-                            .overlay(shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth))
+                    .padding(22)
+                    .frame(width: 270)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        if Surface.glassCards {
+                            Color.clear.glassEffect(.regular.tint(Theme.current.base.opacity(0.5)), in: shape)
+                                .overlay(Surface.highContrast ? shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth) : nil)
+                        } else {
+                            shape.fill(Theme.current.solidFill)
+                                .overlay(shape.strokeBorder(Theme.current.borderStroke, lineWidth: Theme.current.borderWidth))
+                        }
                     }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .background(Color.clear.contentShape(Rectangle()).onTapGesture { close() })
             }
         }
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-        .task { image = render(WrappedCard(s: stats, theme: Theme.current)) }
+        .task { image = render(WrappedCard(s: stats, theme: WrappedCard.theme)) }
     }
 
     private func close() { withAnimation(.smooth) { store.showWrapped = false } }

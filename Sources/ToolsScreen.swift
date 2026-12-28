@@ -1,15 +1,47 @@
 import SwiftUI
 
 struct ToolsScreen: View {
+    @Environment(\.narrowLayout) private var narrow
+
     var body: some View {
         VStack(spacing: 18) {
-            FocusSessionCard()
             AdaptiveColumns {
-                GoalsCard()
-                RemindersCard()
+                FocusSessionCard()
+                GoalsCard().frame(width: narrow ? nil : 330)
             }
             LimitsCard()
-            ExportCard()
+            AdaptiveColumns {
+                RemindersCard()
+                ExportCard()
+            }
+        }
+    }
+}
+
+/// The small gear in a card's corner. Settings you change once live behind it, so the card shows what you use daily.
+struct CardGear<Content: View>: View {
+    var label: String
+    @ViewBuilder var content: () -> Content
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Ink.o(0.55))
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Ink.o(0.06)))
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(label).font(.system(size: 14, weight: .semibold))
+                content()
+            }
+            .padding(16)
+            .frame(width: 300)
         }
     }
 }
@@ -17,97 +49,103 @@ struct ToolsScreen: View {
 // MARK: - Focus session
 
 struct FocusSessionCard: View {
+    @Environment(\.narrowLayout) private var narrow
     @State private var tools = ToolsStore.shared
     private let lengths = [25, 50, 90]
+    private let shieldable: [Category] = [.play, .social, .connect, .browse]
 
     var body: some View {
         let t = Theme.current
         VStack(alignment: .leading, spacing: 16) {
-            CardHeader(title: "Focus session", symbol: "scope", trailing: tools.session == nil ? "\(tools.todaySessions.count) today" : "in progress")
+            HStack(spacing: 8) {
+                CardHeader(title: "Focus session", symbol: "scope", trailing: tools.session == nil ? "\(tools.todaySessions.count) today" : "in progress")
+                CardGear(label: "Focus session settings") { settings(t) }
+            }
             if let s = tools.session {
                 active(s, t)
             } else {
                 idle(t)
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .glassCard(padding: 22)
     }
 
     private func idle(_ t: Theme) -> some View {
-        HStack(alignment: .top, spacing: 26) {
+        HStack(alignment: .center, spacing: 26) {
             ZStack {
-                Circle().stroke(Ink.o(0.07), lineWidth: 14)
-                Circle().trim(from: 0, to: 0.999)
-                    .stroke(t.accent.opacity(0.25), style: StrokeStyle(lineWidth: 14, lineCap: .round, dash: [2, 9]))
-                    .rotationEffect(.degrees(-90))
-                VStack(spacing: 2) {
+                Circle().stroke(t.accent.opacity(0.28), lineWidth: 10)
+                VStack(spacing: 0) {
                     Text("\(tools.settings.focusMinutes)")
-                        .font(.system(size: 52, weight: .light, design: t.numeralDesign))
+                        .font(.system(size: 48, weight: .light, design: t.numeralDesign))
                         .foregroundStyle(Ink.c)
                         .contentTransition(.numericText())
-                    Text("MINUTES").font(.system(size: 10, weight: .bold)).tracking(1.8).foregroundStyle(Ink.o(0.45))
+                    Text("minutes").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
                 }
             }
-            .frame(width: 170, height: 170)
+            .frame(width: 146, height: 146)
 
             VStack(alignment: .leading, spacing: 14) {
-                Text("Protect a block of deep work")
-                    .font(.system(size: 20, weight: .semibold, design: t.numeralDesign))
-                    .foregroundStyle(Ink.c)
-                Text("Daybench tracks how much of the block you spend in work apps and can hide distracting apps the moment they come to the front.")
-                    .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6))
-                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     ForEach(lengths, id: \.self) { m in
                         Button("\(m) min") { withAnimation(.smooth) { tools.settings.focusMinutes = m } }
                             .softButton(compact: true, selected: tools.settings.focusMinutes == m)
                     }
-                    Stepper("", value: Binding(get: { tools.settings.focusMinutes }, set: { tools.settings.focusMinutes = max(5, min(240, $0)) }), step: 5)
-                        .labelsHidden()
                 }
-                Toggle(isOn: Binding(get: { tools.settings.shieldEnabled }, set: { tools.settings.shieldEnabled = $0 })) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Shield distracting apps").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.c)
-                        Text("Hides them if you switch to them during the session").font(.system(size: 11)).foregroundStyle(Ink.o(0.5))
-                    }
+                Button { withAnimation(.spring) { tools.startSession(minutes: tools.settings.focusMinutes) } } label: {
+                    Label("Start focus session", systemImage: "play.fill").padding(.horizontal, 6)
                 }
-                .toggleStyle(.switch).tint(t.accent)
-                if tools.settings.shieldEnabled {
-                    HStack(spacing: 6) {
-                        ForEach([Category.play, .social, .connect, .browse], id: \.self) { c in
-                            let on = tools.settings.shieldCategories.contains(c)
-                            Button {
-                                if on { tools.settings.shieldCategories.remove(c) } else { tools.settings.shieldCategories.insert(c) }
-                            } label: { Label(c.title, systemImage: c.symbol) }
-                            .softButton(compact: true, selected: on)
-                        }
-                    }
+                .accentButton().controlSize(.large)
+                Text(shieldText).font(.system(size: 12)).foregroundStyle(Ink.o(0.55)).fixedSize(horizontal: false, vertical: true)
+                if let last = tools.lastCompleted ?? tools.todaySessions.first {
+                    Text("Last: \(Fmt.duration(last.end.timeIntervalSince(last.start))) · \(Int(last.onTrack * 100))% on track")
+                        .font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
                 }
-                HStack(spacing: 12) {
-                    Button { withAnimation(.spring) { tools.startSession(minutes: tools.settings.focusMinutes) } } label: {
-                        Label("Start focus session", systemImage: "play.fill")
-                    }
-                    .accentButton()
-                    if let last = tools.lastCompleted ?? tools.todaySessions.first {
-                        Text("Last: \(Fmt.duration(last.end.timeIntervalSince(last.start))) · \(Int(last.onTrack * 100))% on track")
-                            .font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
-                    }
-                }
-                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var shieldText: String {
+        let names = shieldable.filter { tools.settings.shieldCategories.contains($0) }.map(\.title)
+        guard tools.settings.shieldEnabled, !names.isEmpty else { return "Distracting apps aren't hidden during a session." }
+        return "Hides \(names.formatted(.list(type: .and))) apps if you switch to them."
+    }
+
+    @ViewBuilder private func settings(_ t: Theme) -> some View {
+        HStack {
+            Text("Length").font(.system(size: 12.5))
+            Spacer()
+            Stepper(value: Binding(get: { tools.settings.focusMinutes }, set: { tools.settings.focusMinutes = max(5, min(240, $0)) }), in: 5...240, step: 5) {
+                Text("\(tools.settings.focusMinutes) min").font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+            }
+            .controlSize(.small)
+        }
+        Divider().opacity(0.4)
+        Toggle("Hide distracting apps", isOn: Binding(get: { tools.settings.shieldEnabled }, set: { tools.settings.shieldEnabled = $0 }))
+            .toggleStyle(.switch).tint(t.accent).controlSize(.small).font(.system(size: 12.5))
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(shieldable, id: \.self) { c in
+                Toggle(isOn: Binding(get: { tools.settings.shieldCategories.contains(c) }, set: { on in
+                    if on { tools.settings.shieldCategories.insert(c) } else { tools.settings.shieldCategories.remove(c) }
+                })) { Label(c.title, systemImage: c.symbol).font(.system(size: 12.5)) }
+                .toggleStyle(.checkbox)
             }
         }
+        .disabled(!tools.settings.shieldEnabled)
+        .opacity(tools.settings.shieldEnabled ? 1 : 0.45)
     }
 
     private func active(_ s: FocusSession, _ t: Theme) -> some View {
         let remaining = max(0, s.end.timeIntervalSince(tools.now))
         let frac = min(1, tools.now.timeIntervalSince(s.start) / s.planned)
         let p = tools.progress
-        return HStack(alignment: .top, spacing: 26) {
+        let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) : AnyLayout(HStackLayout(alignment: .top, spacing: 26))
+        return layout {
             ZStack {
                 Circle().stroke(Ink.o(0.07), lineWidth: 14)
                 Circle().trim(from: 0, to: frac)
-                    .stroke(AngularGradient(colors: [t.accent.opacity(0.75), t.accent], center: .center, startAngle: .degrees(0), endAngle: .degrees(360 * frac)),
-                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    .stroke(t.accent, style: StrokeStyle(lineWidth: 14, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 1), value: frac)
                 VStack(spacing: 2) {
@@ -116,7 +154,7 @@ struct FocusSessionCard: View {
                         .monospacedDigit()
                         .foregroundStyle(Ink.c)
                         .contentTransition(.numericText())
-                    Text("REMAINING").font(.system(size: 10, weight: .bold)).tracking(1.8).foregroundStyle(Ink.o(0.45))
+                    Text("remaining").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.o(0.45))
                 }
             }
             .frame(width: 170, height: 170)
@@ -170,18 +208,30 @@ struct GoalsCard: View {
 
     var body: some View {
         let d = store.today
-        let screenGoal = TimeInterval(tools.settings.goalScreenMinutes * 60)
-        let focusGoal = TimeInterval(tools.settings.goalFocusMinutes * 60)
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: "Daily goals", symbol: "target", trailing: "today")
-            HStack(spacing: 18) {
-                GoalRing(title: "Screen time", value: d.total, goal: screenGoal, lowerIsBetter: true,
-                         minutes: Binding(get: { tools.settings.goalScreenMinutes }, set: { tools.settings.goalScreenMinutes = max(30, min(960, $0)) }))
-                GoalRing(title: "Deep work", value: d.deepTime, goal: focusGoal, lowerIsBetter: false,
-                         minutes: Binding(get: { tools.settings.goalFocusMinutes }, set: { tools.settings.goalFocusMinutes = max(15, min(720, $0)) }))
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 8) {
+                CardHeader(title: "Today's goals", symbol: "target")
+                CardGear(label: "Goals") {
+                    stepper("Screen time, at most", Binding(get: { tools.settings.goalScreenMinutes }, set: { tools.settings.goalScreenMinutes = max(30, min(960, $0)) }))
+                    stepper("Deep work, at least", Binding(get: { tools.settings.goalFocusMinutes }, set: { tools.settings.goalFocusMinutes = max(15, min(720, $0)) }))
+                }
             }
+            GoalRing(title: "Deep work", value: d.deepTime, goal: TimeInterval(tools.settings.goalFocusMinutes * 60), lowerIsBetter: false)
+            GoalRing(title: "Screen time", value: d.total, goal: TimeInterval(tools.settings.goalScreenMinutes * 60), lowerIsBetter: true)
         }
-        .glassCard()
+        .frame(maxHeight: .infinity, alignment: .top)
+        .glassCard(padding: 22)
+    }
+
+    private func stepper(_ title: String, _ minutes: Binding<Int>) -> some View {
+        HStack {
+            Text(title).font(.system(size: 12.5))
+            Spacer()
+            Stepper(value: minutes, step: 15) {
+                Text(Fmt.duration(TimeInterval(minutes.wrappedValue * 60))).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+            }
+            .controlSize(.small)
+        }
     }
 }
 
@@ -190,7 +240,6 @@ struct GoalRing: View {
     var value: TimeInterval
     var goal: TimeInterval
     var lowerIsBetter: Bool
-    @Binding var minutes: Int
 
     var body: some View {
         let t = Theme.current
@@ -198,27 +247,26 @@ struct GoalRing: View {
         let over = lowerIsBetter && frac > 1
         let met = !lowerIsBetter && frac >= 1
         let color = over ? Category.play.color : (met ? Category.connect.color : t.accent)
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             ZStack {
-                Circle().stroke(Ink.o(0.07), lineWidth: 8)
+                Circle().stroke(Ink.o(0.07), lineWidth: 7)
                 Circle().trim(from: 0, to: min(frac, 1))
-                    .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(Int((frac * 100).rounded()))%")
-                    .font(.system(size: 14, weight: .medium, design: t.numeralDesign)).monospacedDigit()
+                    .font(.system(size: 13, weight: .medium, design: t.numeralDesign)).monospacedDigit()
                     .foregroundStyle(Ink.c)
             }
-            .frame(width: 62, height: 62)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.o(0.8))
-                Text(Fmt.duration(value)).font(.system(size: 17, weight: .medium, design: t.numeralDesign)).foregroundStyle(Ink.c)
-                HStack(spacing: 4) {
-                    Text("\(lowerIsBetter ? "under" : "goal") \(Fmt.duration(goal))").font(.system(size: 11)).foregroundStyle(Ink.o(0.5))
-                    Stepper("", value: $minutes, step: 15).labelsHidden().controlSize(.mini)
+            .frame(width: 58, height: 58)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ink.o(0.75))
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(Fmt.duration(value)).font(.system(size: 18, weight: .semibold, design: t.numeralDesign)).foregroundStyle(Ink.c)
+                    Text(lowerIsBetter ? "of \(Fmt.duration(goal)) at most" : "of \(Fmt.duration(goal))").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -261,6 +309,7 @@ struct LimitsCard: View {
 
 /// Two clear steps: pick what to limit (with how much you use it), then set the time with a big, steady readout.
 struct LimitComposer: View {
+    @Environment(\.narrowLayout) private var narrow
     @Environment(UsageStore.self) private var store
     @State private var tools = ToolsStore.shared
     @State private var target: LimitTarget?
@@ -324,7 +373,8 @@ struct LimitComposer: View {
             Divider().overlay(Ink.o(0.08))
 
             step(2, "How much time per day?")
-            HStack(alignment: .center, spacing: 28) {
+            let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18)) : AnyLayout(HStackLayout(alignment: .center, spacing: 28))
+            layout {
                 // Fixed-width readout with − and + that never move.
                 HStack(spacing: 14) {
                     roundButton("minus") { minutes = max(5, minutes - (minutes > 60 ? 15 : 5)) }
@@ -342,7 +392,7 @@ struct LimitComposer: View {
                         .disabled(minutes >= 720)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 6) {
+                    FlowRow(spacing: 6) {
                         ForEach(Self.presets, id: \.self) { m in
                             Button(Fmt.duration(TimeInterval(m * 60))) { minutes = m }
                                 .softButton(compact: true, selected: minutes == m)
@@ -473,23 +523,13 @@ struct LimitRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(tools.title(for: limit.target)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.c)
+                    Text("\(Fmt.duration(used)) of \(Fmt.duration(cap))\(cap > TimeInterval(limit.minutes * 60) ? ", extended" : "")")
+                        .font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5)).monospacedDigit()
                     Spacer()
-                    Text(over ? "Over by \(Fmt.duration(used - cap))" : "\(Fmt.duration(cap - used)) left")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(over ? Category.play.color : Ink.o(0.7))
-                    Menu {
-                        ForEach(LimitComposer.presets + [300, 360], id: \.self) { m in
-                            Button { tools.setMinutes(limit.id, m) } label: {
-                                if m == limit.minutes { Label(Fmt.duration(TimeInterval(m * 60)), systemImage: "checkmark") }
-                                else { Text(Fmt.duration(TimeInterval(m * 60))) }
-                            }
-                        }
-                    } label: {
-                        Text("\(Fmt.duration(TimeInterval(limit.minutes * 60)))/day").font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
-                    }
-                    .menuStyle(.button).buttonStyle(.glass).controlSize(.small).fixedSize()
-                    .help("Change the daily limit")
+                    Text(!limit.enabled ? "Paused" : (over ? "Over by \(Fmt.duration(used - cap))" : "\(Fmt.duration(cap - used)) left"))
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(over && limit.enabled ? Category.play.color : Ink.o(0.8)).monospacedDigit()
                 }
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
@@ -498,29 +538,30 @@ struct LimitRow: View {
                     }
                 }
                 .frame(height: 5)
-                HStack(spacing: 8) {
-                    Text("\(Fmt.duration(used)) of \(Fmt.duration(cap)) today\(cap > TimeInterval(limit.minutes * 60) ? " (extended)" : "")")
-                        .font(.system(size: 10.5)).foregroundStyle(Ink.o(0.45))
-                    Spacer()
-                    Toggle("Hide when time's up", isOn: Binding(get: { limit.hides }, set: { tools.setHides(limit.id, $0) }))
-                        .toggleStyle(.checkbox).controlSize(.small)
-                        .font(.system(size: 10.5)).foregroundStyle(Ink.o(0.6))
-                    if over {
-                        Button("+15 min") { tools.extendLimit(limit.id) }
-                            .softButton(compact: true)
+            }
+            if over && limit.enabled {
+                Button("+15 min") { tools.extendLimit(limit.id) }.softButton(compact: true)
+            }
+            Menu {
+                Menu("Daily limit") {
+                    ForEach(LimitComposer.presets + [300, 360], id: \.self) { m in
+                        Toggle(Fmt.duration(TimeInterval(m * 60)), isOn: Binding(get: { m == limit.minutes }, set: { _ in tools.setMinutes(limit.id, m) }))
                     }
                 }
-            }
-            Toggle("", isOn: Binding(get: { limit.enabled }, set: { v in
-                if let i = tools.settings.limits.firstIndex(where: { $0.id == limit.id }) { tools.settings.limits[i].enabled = v }
-            }))
-            .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(Theme.current.accent)
-            Button { withAnimation(.smooth) { tools.removeLimit(limit.id) } } label: { Image(systemName: "trash") }
-                .buttonStyle(.plain).foregroundStyle(Ink.o(0.4))
+                Toggle("Hide when time's up", isOn: Binding(get: { limit.hides }, set: { tools.setHides(limit.id, $0) }))
+                Divider()
+                Button(limit.enabled ? "Pause" : "Resume", systemImage: limit.enabled ? "pause" : "play") {
+                    if let i = tools.settings.limits.firstIndex(where: { $0.id == limit.id }) { tools.settings.limits[i].enabled.toggle() }
+                }
+                Button("Remove", systemImage: "trash", role: .destructive) { withAnimation(.smooth) { tools.removeLimit(limit.id) } }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).softButton(compact: true).menuIndicator(.hidden).fixedSize()
+                .help("Change, pause or remove this limit")
+                .accessibilityLabel("Options for \(tools.title(for: limit.target))")
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.o(0.035)))
-        .opacity(limit.enabled ? 1 : 0.5)
+        .opacity(limit.enabled ? 1 : 0.55)
     }
 }
 
@@ -532,62 +573,65 @@ struct RemindersCard: View {
     var body: some View {
         let t = Theme.current
         VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: "Reminders", symbol: "bell")
-            Toggle(isOn: Binding(get: { tools.settings.breakEnabled }, set: { tools.settings.breakEnabled = $0; if $0 { tools.requestNotifications() } })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Break reminder").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.c)
-                    Text(breakStatus).font(.system(size: 11)).foregroundStyle(Ink.o(0.5))
-                }
+            HStack(spacing: 8) {
+                CardHeader(title: "Reminders", symbol: "bell")
+                CardGear(label: "Reminder settings") { settings }
             }
-            .toggleStyle(.switch).tint(t.accent)
-            if tools.settings.breakEnabled {
-                HStack(spacing: 6) {
-                    Text("Every").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.55))
-                    ForEach([20, 30, 45, 60, 90], id: \.self) { m in
-                        Button("\(m)m") { tools.settings.breakInterval = m }
-                            .softButton(compact: true, selected: tools.settings.breakInterval == m)
-                    }
-                }
-            }
-            Divider().overlay(Ink.o(0.08))
-            Toggle(isOn: Binding(get: { tools.settings.bedtimeEnabled }, set: { tools.settings.bedtimeEnabled = $0; if $0 { tools.requestNotifications() } })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Wind-down nudge").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.c)
-                    Text("A gentle reminder if you're still on screen after this time").font(.system(size: 11)).foregroundStyle(Ink.o(0.5))
-                }
-            }
-            .toggleStyle(.switch).tint(t.accent)
-            if tools.settings.bedtimeEnabled {
-                DatePicker("Time", selection: Binding(get: {
-                    Calendar.current.date(bySettingHour: tools.settings.bedtimeHour, minute: tools.settings.bedtimeMinute, second: 0, of: Date())!
-                }, set: { d in
-                    let c = Calendar.current.dateComponents([.hour, .minute], from: d)
-                    tools.settings.bedtimeHour = c.hour ?? 23; tools.settings.bedtimeMinute = c.minute ?? 0
-                }), displayedComponents: .hourAndMinute)
-                .font(.system(size: 12)).foregroundStyle(Ink.o(0.7))
-            }
-            Divider().overlay(Ink.o(0.08))
-            NotificationStatusRow()
-            if false {
-                HStack(spacing: 8) {
-                    Image(systemName: "bell.slash").foregroundStyle(Category.play.color)
-                    Text("Notifications are off for Daybench.").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.7))
-                    Spacer()
-                    Button("Open Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
-                    }
-                    .softButton(compact: true)
-                }
+            toggle("Take a break", breakStatus, t, Binding(get: { tools.settings.breakEnabled }, set: { tools.settings.breakEnabled = $0; if $0 { tools.requestNotifications() } }))
+            toggle("Wind down", bedtimeStatus, t, Binding(get: { tools.settings.bedtimeEnabled }, set: { tools.settings.bedtimeEnabled = $0; if $0 { tools.requestNotifications() } }))
+            // Only worth the space when something is wrong; the test button is in the settings.
+            if tools.notificationsAllowed != true {
+                Divider().overlay(Ink.o(0.08))
+                NotificationStatusRow()
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .glassCard()
     }
 
+    private func toggle(_ title: String, _ note: String, _ t: Theme, _ on: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.c)
+                Text(note).font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5))
+            }
+            Spacer()
+            Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).tint(t.accent).controlSize(.small)
+        }
+    }
+
+    @ViewBuilder private var settings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Remind me to take a break every").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach([20, 30, 45, 60, 90], id: \.self) { m in
+                    Button("\(m)m") { tools.settings.breakInterval = m }
+                        .softButton(compact: true, selected: tools.settings.breakInterval == m)
+                }
+            }
+        }
+        DatePicker("Wind down at", selection: Binding(get: {
+            Calendar.current.date(bySettingHour: tools.settings.bedtimeHour, minute: tools.settings.bedtimeMinute, second: 0, of: Date())!
+        }, set: { d in
+            let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+            tools.settings.bedtimeHour = c.hour ?? 23; tools.settings.bedtimeMinute = c.minute ?? 0
+        }), displayedComponents: .hourAndMinute)
+        .font(.system(size: 12.5))
+        if tools.notificationsAllowed == true {
+            Divider().opacity(0.4)
+            Button("Send a test notification") { tools.sendTestNotification() }.softButton(compact: true)
+        }
+    }
+
     private var breakStatus: String {
-        guard tools.settings.breakEnabled else { return "Nudges you after a long unbroken stretch" }
-        let on = Fmt.duration(tools.continuousUse)
-        if let next = tools.nextBreakIn { return "On screen \(on) without a pause · next nudge in \(Fmt.duration(next))" }
-        return "Waiting for activity"
+        guard tools.settings.breakEnabled else { return "After a long stretch without a pause" }
+        if let next = tools.nextBreakIn { return "Every \(tools.settings.breakInterval)m · next in \(Fmt.duration(next))" }
+        return "Every \(tools.settings.breakInterval)m · waiting for activity"
+    }
+
+    private var bedtimeStatus: String {
+        let at = Calendar.current.date(bySettingHour: tools.settings.bedtimeHour, minute: tools.settings.bedtimeMinute, second: 0, of: Date()).map(Fmt.time) ?? ""
+        return "If you're still on screen after \(at)"
     }
 }
 
@@ -600,21 +644,23 @@ struct ExportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "Reports", symbol: "square.and.arrow.up")
-            Text("Take your data with you: hourly CSV for spreadsheets, or a ready-to-paste summary for a journal or standup.")
-                .font(.system(size: 12)).foregroundStyle(Ink.o(0.6))
+            Text("A summary to paste into a journal or standup, or every hour as a spreadsheet.")
+                .font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { tools.exportCSV(week: false) } label: { Label("Day CSV", systemImage: "tablecells") }
-                    .softButton(compact: true)
-                Button { tools.exportCSV(week: true) } label: { Label("Week CSV", systemImage: "calendar") }
-                    .softButton(compact: true)
                 Button {
                     tools.copySummary(); copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copied = false }
                 } label: { Label(copied ? "Copied" : "Copy summary", systemImage: copied ? "checkmark" : "doc.on.doc") }
-                    .accentButton(compact: true)
+                    .softButton()
+                Menu {
+                    Button("This day") { tools.exportCSV(week: false) }
+                    Button("Last 7 days") { tools.exportCSV(week: true) }
+                } label: { Label("Export CSV", systemImage: "tablecells") }
+                    .menuStyle(.button).softButton().fixedSize()
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .glassCard()
     }
 }

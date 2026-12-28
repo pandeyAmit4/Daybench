@@ -35,6 +35,12 @@ struct AdaptiveColumns<Content: View>: View {
     }
 }
 
+/// When the window is too small for the sidebar. Below 960 a page gets its two columns back once the sidebar is gone.
+/// It returns a little later than it leaves, so it doesn't flicker while you drag the window's edge.
+enum SidebarFit {
+    static func isSmall(_ width: CGFloat, was small: Bool) -> Bool { width < (small ? 1000 : 960) }
+}
+
 /// The main window: Apple's split view, so the sidebar and toolbar are the system's own Liquid Glass,
 /// floating over the animated background.
 struct ContentView: View {
@@ -42,25 +48,52 @@ struct ContentView: View {
     @State private var a11y = AccessibilityDisplay.shared
     @State private var showAccess = false
     @State private var showSetup = !Permissions.shared.setupDone
+    @State private var columns: NavigationSplitViewVisibility = UserDefaults.standard.bool(forKey: "sidebar.hidden") ? .detailOnly : .all
+    @State private var small = false
+    /// Your own choice, made while there was room for the sidebar.
+    @AppStorage("sidebar.hidden") private var hidden = false
+
+    /// Closes the sidebar when the window gets small and brings it back when it grows, unless you had hidden it.
+    /// Only on the way across: opened again in a small window, it stays open.
+    private func fit(_ width: CGFloat) {
+        let now = SidebarFit.isSmall(width, was: small)
+        guard width > 0, now != small else { return }
+        small = now
+        withAnimation(.smooth(duration: 0.25)) {
+            if now { columns = .detailOnly } else if !hidden { columns = .all }
+        }
+        if !now { hidden = columns == .detailOnly }   // opened while small, it stays open and counts as your choice
+    }
 
     var body: some View {
         let theme = Theme.current
-        NavigationSplitView {
+        // Redraws everything in the new look. It goes on the two columns, not on the split view: a rebuilt split view
+        // loses the sidebar's top margin, and the sidebar slides under the window buttons.
+        let look = "\(store.lookID)-\(store.glassSurfaces)-\(a11y.reduceTransparency)-\(a11y.increaseContrast)"
+        NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
+                .id(look)
                 .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 300)
         } detail: {
             Detail(showAccess: $showAccess)
+                .id(look)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fit($0) }
+        .onChange(of: columns) { if !small { hidden = columns == .detailOnly } }
         .containerBackground(for: .window) {
             let mood = store.day.total > 0 ? store.day.focusScore / 100 : 0.6
-            // Dark themes get the GPU galaxy; the light theme keeps its paper-and-bokeh background.
-            if !Theme.current.isLight && GalaxyBackground.available {
-                GalaxyBackground(mood: mood, themeID: store.themeID).ignoresSafeArea()
-            } else {
-                IsolatedCosmos(mood: mood, themeID: store.themeID).ignoresSafeArea()
+            ZStack {
+                if theme.stars {
+                    if GalaxyBackground.available { GalaxyBackground(mood: mood, themeID: store.lookID) }
+                    else { IsolatedCosmos(mood: mood, themeID: store.lookID) }
+                    // Pages full of names and numbers get a quiet sky, so no star shines through the text.
+                    theme.base.opacity(store.mode.quietBackground ? 0.72 : 0)
+                } else {
+                    theme.base
+                }
             }
+            .ignoresSafeArea()
         }
-        .id("\(store.themeID)-\(store.glassSurfaces)-\(a11y.reduceTransparency)-\(a11y.increaseContrast)")
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .tint(theme.accent)
         .overlay {
@@ -94,6 +127,8 @@ struct Detail: View {
 
     var body: some View {
         let pad: CGFloat = narrow ? 18 : 30
+        // A set width, so one card that can't shrink never pushes the whole page past the window's edges.
+        let room = max(0, min(1360, detailWidth - pad * 2))
         VStack(spacing: 0) {
             if fillsWindow {
                 // Split-view tools manage their own scrolling, so each side scrolls on its own.
@@ -102,9 +137,8 @@ struct Detail: View {
                     ActiveNowStrip()
                     page.frame(maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: 1360, maxHeight: .infinity, alignment: .top)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, pad)
+                .frame(width: room)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.bottom, 24)
             } else {
                 ScrollView(.vertical) {
@@ -114,15 +148,17 @@ struct Detail: View {
                         if store.needsAccess && (store.mode == .day || store.mode == .week) { AccessBanner(showAccess: $showAccess) }
                         page
                     }
-                    .frame(maxWidth: 1360)
+                    .frame(width: room)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, pad)
                     .padding(.bottom, 30)
                 }
                 .scrollIndicators(.automatic)
             }
         }
         .environment(\.narrowLayout, narrow)
+        // Takes the width the window gives, not the width the page would like. Measuring the page itself kept a
+        // small window in the wide layout, cut off on both sides.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
         .id(pageID)
         .transition(.opacity)
@@ -273,14 +309,15 @@ struct Sidebar: View {
             UpdateNote().padding(.horizontal, 10)
             Button { store.openSettings() } label: {
                 HStack(spacing: 9) {
-                    Circle().fill(statusColor).frame(width: 8, height: 8)
-                        .shadow(color: statusColor.opacity(0.8), radius: 3)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(store.source.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(statusText).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Image(systemName: "gearshape").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Settings").font(.system(size: 12, weight: .semibold))
+                        HStack(spacing: 5) {
+                            Circle().fill(statusColor).frame(width: 6, height: 6)
+                            Text(statusText).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "gearshape").foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 4).padding(.vertical, 3)
                 .frame(maxWidth: .infinity)
@@ -333,8 +370,8 @@ struct Sidebar: View {
 
     private var statusText: String {
         if store.source == .sample { return "Sample data" }
-        if store.needsAccess { return "Not connected" }
-        return store.source == .live ? "Live" : "Connected"
+        if store.needsAccess { return "Screen Time not connected" }
+        return store.source == .live ? "Live tracking" : "\(store.source.title) connected"
     }
 }
 
@@ -355,15 +392,10 @@ struct PageHeader: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(size: narrow ? 24 : 28, weight: .semibold, design: t.numeralDesign)).foregroundStyle(Ink.c)
-                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Ink.o(0.5)).lineLimit(2)
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Ink.o(0.6)).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                if showSwitcher && !narrow {
-                    SourceSwitcher()
-                }
-            }
-            if showSwitcher && narrow {
-                SourceSwitcher()
+                if showSwitcher { SourceSwitcher() }
             }
         }
         .padding(.top, 4)
@@ -374,17 +406,16 @@ struct PageHeader: View {
     private var title: String {
         switch store.mode {
         case .toolbox: toolbox.open?.name ?? "Toolbox"
-        case .day: store.isToday ? "Today" : store.selectedDay.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        case .day, .week: store.headline
         default: store.mode.rawValue
         }
     }
 
     private var subtitle: String {
         switch store.mode {
-        case .day: "Where your time went, and how focused it was."
-        case .week: "Seven days at a glance. Click a day to open it."
-        case .stack: "Your AI assistants and editors: time, tokens and the loop between them."
-        case .tools: "Protect deep work, set limits and track goals."
+        case .day, .week: store.headlineDetail
+        case .stack: "What your AI tools are doing, and the apps you build with."
+        case .tools: "Start a session, and keep an eye on your goals and limits."
         case .wellness: "Water, stretches and eye breaks while you work."
         case .toolbox: toolbox.open?.blurb ?? "Small fixes for everyday Mac annoyances. Everything stays on this Mac."
         }
@@ -420,20 +451,27 @@ struct ThemePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !compact {
-                Text("THEME").font(.system(size: 10.5, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
+                Text("Theme").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
-                ForEach(Theme.all) { th in
-                    let on = store.themeID == th.id
-                    Button { withAnimation(.smooth) { store.themeID = th.id } } label: {
+                ForEach(Theme.choices, id: \.self) { id in
+                    let picked = Theme.all.first { $0.id == id }
+                    let th = picked ?? Theme.current
+                    let on = store.themeID == id
+                    Button { withAnimation(.smooth) { store.themeID = id } } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            ThemeSwatch(theme: th).frame(height: 58)
+                            Group {
+                                if let picked { ThemeSwatch(theme: picked) }
+                                else { HStack(spacing: 0) { ThemeSwatch(theme: .light, radius: 0); ThemeSwatch(theme: .dark, radius: 0) } }
+                            }
+                            .frame(height: 58)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             HStack {
-                                Text(th.name).font(.system(size: 12.5, weight: .semibold))
+                                Text(picked?.name ?? "Automatic").font(.system(size: 12.5, weight: .semibold))
                                 Spacer()
                                 if on { Image(systemName: "checkmark.circle.fill").foregroundStyle(th.accent) }
                             }
-                            Text(th.tagline).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(picked?.tagline ?? "Matches your Mac").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(on ? th.accent : Color.primary.opacity(0.08), lineWidth: on ? 2 : 1))
@@ -448,18 +486,24 @@ struct ThemePicker: View {
 
 struct ThemeSwatch: View {
     var theme: Theme
+    var radius: CGFloat = 10
     var body: some View {
         ZStack {
             theme.base
-            RadialGradient(colors: [theme.glows[0].opacity(0.7), .clear], center: .topTrailing, startRadius: 0, endRadius: 90)
-            RadialGradient(colors: [theme.glows[1].opacity(0.5), .clear], center: .bottomLeading, startRadius: 0, endRadius: 80)
+            if theme.stars {
+                RadialGradient(colors: [theme.glows[0].opacity(0.7), .clear], center: .topTrailing, startRadius: 0, endRadius: 90)
+                RadialGradient(colors: [theme.glows[1].opacity(0.5), .clear], center: .bottomLeading, startRadius: 0, endRadius: 80)
+            } else {
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.cardFill)
+                    .strokeBorder(theme.cardStroke, lineWidth: 1).padding(8)
+            }
             HStack(spacing: 3) {
                 ForEach([Category.develop, .work, .create, .ai, .connect, .play], id: \.self) { c in
                     Capsule().fill(theme.color(c)).frame(width: 6, height: CGFloat(10 + (c.rawValue.count * 3) % 22))
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 
@@ -612,77 +656,59 @@ enum Relauncher {
 
 // MARK: - Source switcher
 
-/// Switch which data Today and Week show, right where you're looking. Switching is for this session;
+/// Which data Today and Week show, right where you're looking. Switching is for this session;
 /// "Save as default" keeps it for next time.
 struct SourceSwitcher: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
 
-    private static let options: [(SourceKind?, String, String)] = [
-        (nil, "Auto", "sparkle.magnifyingglass"),
-        (.screenTime, "Screen Time", SourceKind.screenTime.symbol),
-        (.knowledge, "Knowledge", SourceKind.knowledge.symbol),
-        (.biome, "Biome", SourceKind.biome.symbol),
-        (.live, "Live", SourceKind.live.symbol)]
+    private static let options: [SourceKind?] = [nil, .screenTime, .knowledge, .biome, .live]
 
     var body: some View {
-        let t = Theme.current
         VStack(alignment: .trailing, spacing: 6) {
             HStack(spacing: 8) {
-                if store.preferredSource != store.savedSource {
-                    Button { withAnimation(.smooth) { store.saveSourceAsDefault() } } label: {
-                        Label("Save as default", systemImage: "pin")
-                    }
-                    .softButton(compact: true)
-                    .help("Open Daybench with \(store.preferredSource?.title ?? "Automatic") from now on")
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
-                }
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 4) {
-                        ForEach(Self.options, id: \.1) { k, label, symbol in
-                            let on = store.preferredSource == k
-                            let usable = k == nil || store.availableSources.contains(k!)
-                            Button { withAnimation(.smooth) { store.preferredSource = k } } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                                    Text(label).font(.system(size: 11.5, weight: on ? .semibold : .medium))
-                                    if store.savedSource == k {
-                                        Circle().fill(on ? Color.white.opacity(0.9) : t.accent).frame(width: 4, height: 4)
-                                    }
-                                }
-                            }
-                            .softButton(compact: true, selected: on)
-                            .disabled(!usable)
-                            .opacity(usable ? 1 : 0.45)
-                            .help(help(k, usable: usable))
+                if !narrow { Text("Data source").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.5)) }
+                Menu {
+                    ForEach(Self.options, id: \.self) { k in
+                        let usable = k.map { store.availableSources.contains($0) } ?? true
+                        Toggle(isOn: Binding(get: { store.preferredSource == k }, set: { _ in withAnimation(.smooth) { store.preferredSource = k } })) {
+                            Label(Self.name(k) + (store.savedSource == k ? " (default)" : ""), systemImage: k?.symbol ?? "sparkle.magnifyingglass")
+                            Text(usable ? Self.note(k) : "No data on this Mac right now")
                         }
+                        .disabled(!usable)
                     }
+                } label: {
+                    Label(store.preferredSource == nil ? "Auto · \(store.source.title)" : store.source.title, systemImage: store.source.symbol)
                 }
+                .menuStyle(.button).softButton(compact: true).fixedSize()
+                .help("Choose which data Today and Week show")
+                .accessibilityLabel("Data source: \(store.source.title)")
             }
-            Text(caption)
-                .font(.system(size: 10.5)).foregroundStyle(Ink.o(0.5))
-                .contentTransition(.opacity)
+            if store.preferredSource != store.savedSource {
+                Button { withAnimation(.smooth) { store.saveSourceAsDefault() } } label: { Label("Save as default", systemImage: "pin") }
+                    .softButton(compact: true)
+                    .help("Open Daybench with \(Self.name(store.preferredSource)) from now on")
+                    .transition(.opacity)
+            }
+            // Only for the sources whose totals can mislead.
+            if [.knowledge, .biome, .live].contains(store.source) {
+                Text(Self.note(store.source)).font(.system(size: 10.5)).foregroundStyle(Ink.o(0.5))
+            }
         }
         .animation(.smooth(duration: 0.25), value: store.preferredSource)
         .animation(.smooth(duration: 0.25), value: store.savedSource)
     }
 
-    private var caption: String {
-        let current = store.preferredSource == nil ? "Automatic, using \(store.source.title)" : store.source.title
-        let note: String
-        switch store.source {
-        case .screenTime: note = "Apple's own app-usage log"
-        case .knowledge: note = "can have gaps"
-        case .biome: note = "counts idle time too, so totals run high"
-        case .live: note = "only since Daybench was installed"
-        case .sample: note = "made-up week"
-        }
-        let saved = store.preferredSource == store.savedSource ? " · default" : ""
-        return "\(current) · \(note)\(saved)"
-    }
+    private static func name(_ k: SourceKind?) -> String { k?.title ?? "Auto" }
 
-    private func help(_ k: SourceKind?, usable: Bool) -> String {
-        guard let k else { return "Pick the most complete source automatically" }
-        if !usable { return "\(k.title) has no data on this Mac right now" }
-        return "Show \(k.title) data"
+    private static func note(_ k: SourceKind?) -> String {
+        switch k {
+        case nil: "Picks the most complete source"
+        case .screenTime?: "Apple's own app-usage log"
+        case .knowledge?: "Can have gaps"
+        case .biome?: "Counts idle time too, so totals run high"
+        case .live?: "Only since Daybench was installed"
+        case .sample?: "A made-up week"
+        }
     }
 }

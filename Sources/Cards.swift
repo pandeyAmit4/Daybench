@@ -9,7 +9,7 @@ struct CardHeader: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-            Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(1.8)
+            Text(title).font(.system(size: 13, weight: .semibold))
             Spacer()
             if let trailing {
                 Text(trailing).font(.system(size: 11, weight: .medium, design: Theme.current.numeralDesign)).foregroundStyle(Ink.o(0.45))
@@ -21,56 +21,9 @@ struct CardHeader: View {
 
 // MARK: - Focus
 
-struct FocusCard: View {
-    @Environment(UsageStore.self) private var store
-    var stats: DayStats
-    var title = "Focus"
-
-    var label: (String, String) {
-        switch stats.focusScore {
-        case 80...: ("Deep focus", "Long, steady stretches of real work.")
-        case 62..<80: ("Steady", "Mostly on track with a few detours.")
-        case 42..<62: ("Drifting", "Work and distraction in equal measure.")
-        case 1..<42: ("Scattered", "Attention spread thin across apps.")
-        default: ("Still", "Nothing recorded yet.")
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            CardHeader(title: title, symbol: "scope")
-            HStack(spacing: 16) {
-                FocusRing(score: stats.focusScore)
-                    .frame(width: 96, height: 96)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(label.0)
-                        .font(.system(size: 21, weight: .semibold, design: Theme.current.numeralDesign))
-                        .foregroundStyle(Ink.c)
-                    Text(label.1)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Ink.o(0.55))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                StatTile(symbol: "bolt.fill", title: "Deep work", value: Fmt.duration(stats.deepTime), tint: Category.develop.color)
-                StatTile(symbol: "timer", title: "Longest run", value: stats.longestFocus > 0 ? Fmt.duration(stats.longestFocus) : "–", tint: Category.work.color)
-                if let s = stats.switches {
-                    StatTile(symbol: "arrow.triangle.swap", title: "Switches", value: "\(s)", tint: Category.social.color)
-                } else if let n = stats.notifications {
-                    StatTile(symbol: "bell.badge", title: "Notifications", value: "\(n)", tint: Category.social.color)
-                } else {
-                    StatTile(symbol: "square.stack.3d.up", title: "Apps used", value: "\(stats.apps.count)", tint: Category.social.color)
-                }
-                StatTile(symbol: "sunrise", title: "First active", value: stats.firstUse.map(Fmt.time) ?? "–", tint: Category.ai.color)
-            }
-        }
-        .glassCard()
-    }
-}
-
 struct FocusRing: View {
     var score: Double
+    var size: CGFloat = 96
     @State private var shown: Double = 0
 
     var body: some View {
@@ -78,19 +31,18 @@ struct FocusRing: View {
             Circle().stroke(Ink.o(0.08), lineWidth: 10)
             Circle()
                 .trim(from: 0, to: shown / 100)
-                .stroke(AngularGradient(colors: [Category.play.color, Category.ai.color, Category.connect.color, Category.develop.color, Category.work.color, Category.play.color],
-                                        center: .center, startAngle: .degrees(-90), endAngle: .degrees(270)),
-                        style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .stroke(Theme.current.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: -2) {
                 Text("\(Int(shown.rounded()))")
-                    .font(.system(size: 34, weight: .regular, design: Theme.current.numeralDesign))
+                    .font(.system(size: size * 0.36, weight: .regular, design: Theme.current.numeralDesign))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                Text("SCORE").font(.system(size: 9, weight: .bold)).tracking(1.5).foregroundStyle(Ink.o(0.45))
+                Text("score").font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.o(0.45))
             }
             .foregroundStyle(Ink.c)
         }
+        .frame(width: size, height: size)
         .onAppear { withAnimation(.spring(duration: 1.4)) { shown = score } }
         .onChange(of: score) { withAnimation(.spring(duration: 1.0)) { shown = score } }
     }
@@ -124,11 +76,11 @@ struct StatTile: View {
 
 struct SpectrumCard: View {
     var stats: DayStats
-    var title = "Spectrum"
+    var title = "Where the time went"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: title, symbol: "rainbow")
+            CardHeader(title: title, symbol: "chart.bar.fill")
             GeometryReader { geo in
                 HStack(spacing: 3) {
                     ForEach(stats.categories, id: \.0) { cat, secs in
@@ -245,7 +197,7 @@ struct AppRow: View {
             if selected {
                 HStack(alignment: .bottom, spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(app.category.title.uppercased()).font(.system(size: 9, weight: .bold)).tracking(1.2).foregroundStyle(app.category.color)
+                        Text(app.category.title).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.o(0.55))
                         Text("\(app.sessions) sessions").font(.system(size: 11)).foregroundStyle(Ink.o(0.6))
                         Text("\(Int((app.seconds / max(total, 1) * 100).rounded()))% of time").font(.system(size: 11)).foregroundStyle(Ink.o(0.6))
                         if app.notifications > 0 {
@@ -332,105 +284,13 @@ struct SitesCard: View {
     }
 }
 
-// MARK: - Rhythm (timeline)
-
-struct RhythmCard: View {
-    @Environment(UsageStore.self) private var store
-    var stats: DayStats
-    @State private var hoverX: CGFloat?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Rhythm", symbol: "waveform", trailing: stats.precise ? "\(stats.sessions.count) sessions" : "hourly")
-            GeometryReader { geo in
-                let w = geo.size.width, h = geo.size.height
-                let dayStart = stats.day
-                ZStack(alignment: .topLeading) {
-                    // equalizer: hourly totals
-                    Canvas { ctx, size in
-                        let colW = size.width / 24
-                        for hr in 0..<24 {
-                            let total = stats.hourTotal(hr)
-                            let hh = (size.height - 54) * CGFloat(min(total, 3600) / 3600)
-                            var y = size.height - 16
-                            for cat in Category.allCases {
-                                guard let s = stats.hourly[hr][cat], s > 0 else { continue }
-                                let seg = hh * CGFloat(s / max(total, 1))
-                                let rect = CGRect(x: CGFloat(hr) * colW + colW * 0.2, y: y - seg, width: colW * 0.6, height: seg)
-                                ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(cat.color))
-                                y -= seg
-                            }
-                        }
-                        for hr in stride(from: 0, through: 24, by: 3) {
-                            let x = CGFloat(hr) * colW
-                            let t = Text(hr == 24 ? "" : Fmt.shortHour(hr)).font(.system(size: 9, weight: .semibold, design: Theme.current.numeralDesign)).foregroundColor(Ink.o(0.35))
-                            ctx.draw(t, at: CGPoint(x: x + 2, y: size.height - 5), anchor: .leading)
-                        }
-                    }
-                    // session ribbon
-                    Canvas { ctx, size in
-                        let ribbon = CGRect(x: 0, y: 0, width: size.width, height: 24)
-                        ctx.fill(Path(roundedRect: ribbon, cornerRadius: 8), with: .color(Ink.o(0.04)))
-                        if stats.precise {
-                            for s in stats.sessions {
-                                let x0 = CGFloat(s.start.timeIntervalSince(dayStart) / 86400) * size.width
-                                let x1 = CGFloat(s.end.timeIntervalSince(dayStart) / 86400) * size.width
-                                let cat = AppCatalog.shared.category(for: s.bundleID)
-                                let dim = store.selectedApp != nil && store.selectedApp != s.bundleID
-                                let r = CGRect(x: x0, y: 3, width: max(1.2, x1 - x0), height: 18)
-                                ctx.fill(Path(roundedRect: r, cornerRadius: 2), with: .color(cat.color.opacity(dim ? 0.12 : 0.9)))
-                            }
-                        } else {
-                            let colW = size.width / 24
-                            for hr in 0..<24 {
-                                guard let c = stats.dominant(hour: hr) else { continue }
-                                let k = min(stats.hourTotal(hr) / 3600, 1)
-                                ctx.fill(Path(roundedRect: CGRect(x: CGFloat(hr) * colW + 1, y: 3, width: colW - 2, height: 18), cornerRadius: 3),
-                                         with: .color(c.color.opacity(0.3 + 0.7 * k)))
-                            }
-                        }
-                        if Calendar.current.isDateInToday(dayStart) {
-                            let x = CGFloat(Date().timeIntervalSince(dayStart) / 86400) * size.width
-                            var p = Path(); p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height - 14))
-                            ctx.stroke(p, with: .color(Ink.o(0.7)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                        }
-                    }
-                    if let x = hoverX {
-                        let t = dayStart.addingTimeInterval(Double(x / w) * 86400)
-                        let session = stats.sessions.first { $0.start <= t && $0.end >= t }
-                        Rectangle().fill(Ink.o(0.6)).frame(width: 1, height: h - 14).offset(x: x)
-                        HStack(spacing: 6) {
-                            if let s = session { AppIcon(id: s.bundleID, size: 16) }
-                            Text(Fmt.time(t)).font(.system(size: 11, weight: .semibold, design: Theme.current.numeralDesign))
-                            if let s = session {
-                                Text(AppCatalog.shared.name(for: s.bundleID)).font(.system(size: 11))
-                                Text(Fmt.duration(s.duration)).font(.system(size: 11, design: Theme.current.numeralDesign)).foregroundStyle(Ink.o(0.6))
-                            }
-                        }
-                        .foregroundStyle(Ink.c)
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.current.base.opacity(0.88)))
-                        .fixedSize()
-                        .offset(x: min(max(0, x - 60), w - 200), y: 28)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    if case .active(let p) = phase { hoverX = max(0, min(w, p.x)) } else { hoverX = nil }
-                }
-            }
-        }
-        .glassCard()
-    }
-}
-
 // MARK: - Insights
 
 struct InsightsCard: View {
     var insights: [Insight]
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Insights", symbol: "sparkles")
+            CardHeader(title: "Worth knowing", symbol: "lightbulb")
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(insights) { i in
                     HStack(alignment: .top, spacing: 10) {

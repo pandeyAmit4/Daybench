@@ -30,12 +30,13 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 | File | Holds |
 |---|---|
 | `DaybenchApp.swift` | App, menus, menu bar item, window and Dock behavior |
-| `Chrome.swift` | Window layout, sidebar, toolbar, source switcher |
+| `Chrome.swift` | Window layout, sidebar, toolbar, data source menu |
 | `UsageStore.swift` | Screen time state: chosen source, day, week, open panels |
 | `DataSources.swift` | Readers for Screen Time, Knowledge and Biome |
 | `LiveTracker.swift` | Records the app in front. Also the sample data |
 | `Models.swift` | Categories and `StatsEngine`, which works out scores |
-| `Screens.swift`, `Cards.swift`, `OrbitalDial.swift` | Today, Week and the menu bar panel |
+| `Screens.swift`, `DayViews.swift`, `Cards.swift`, `OrbitalDial.swift` | Today, Week and the menu bar panel |
+| `DayStory.swift` | What the day and week pages say: stretches of work, your usual day, what changed. Plain input and output, so it's tested |
 | `TokenUsage.swift` | Log parsers, `TokenStore`, sample tokens |
 | `LogChanges.swift` | Which AI logs were written to, from macOS file events, so a refresh reads only those |
 | `TokenCost.swift` | Model prices, estimated cost, the daily budget |
@@ -53,7 +54,7 @@ State lives in a few `@MainActor @Observable` singletons. Slow work, such as rea
 | `Permissions.swift`, `SettingsView.swift` | Setup, permissions, settings |
 | `Wrapped.swift` | The shareable weekly card |
 | `Theme.swift`, `Brand.swift` | Colors, surfaces, name, the move from Orbit |
-| `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | Still backgrounds, and whether the window can be seen |
+| `GalaxyView.swift`, `Cosmos.swift`, `Motion.swift` | The still skies of Crimson and Eclipse, and whether the window can be seen |
 | `Heartbeat.swift` | The one timer that counts seconds: every second in view or in a focus session, every five otherwise |
 | `Soundscape.swift` | Generated music |
 | `Toolbox/` | The tools. `ToolboxCore.swift` registers them. `Screenshots.swift` handles blur/redaction and floating pins, `ClipboardImages.swift` stores copied pictures, `QuickLook.swift` previews files in Cleaner, `DevJunk.swift` finds stale project folders, and `Meetings.swift` reads the calendar |

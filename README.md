@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><img alt="Download for Mac" height="44" src="https://img.shields.io/badge/Download_for_Mac-E11D48?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/pandeyAmit4/Daybench/releases/latest/download/Daybench.dmg"><img alt="Download for Mac" height="44" src="https://img.shields.io/badge/Download_for_Mac-2370CD?style=for-the-badge&logo=apple&logoColor=white"></a>
   <br>
   <sub>Free · macOS 26 or later · Apple silicon · <a href="#install">opening it the first time</a></sub>
 </p>
@@ -13,7 +13,7 @@
   <img alt="Apple silicon" src="https://img.shields.io/badge/Apple%20silicon-arm64-111111">
   <img alt="Swift and SwiftUI" src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2EA44F">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-E11D48"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2370CD"></a>
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-**Daybench is one free app for the small things that go wrong on a Mac:** the text you copied and lost, the full disk nobody can explain, the drive that won't eject, the headphones that take over your mic. It does the everyday part of about twenty separate utilities, in one calm window and a 5 MB download.
+**Daybench is one free app for the small things that go wrong on a Mac:** the text you copied and lost, the full disk nobody can explain, the drive that won't eject, the headphones that take over your mic. It does the everyday part of about twenty separate utilities, in one calm window and a 6.5 MB download.
 
 No account, no ads, no telemetry. What you do stays on your Mac.
 
@@ -125,9 +125,9 @@ Water and stretch reminders, a 20-second eye rest, a minute of calm breathing, a
 
 ## And where the time went
 
-If you're curious, Daybench also shows your screen time by hour, app and category, with a focus score and a weekly view. If you're not, never open that page; the tools don't need it.
+If you're curious, Daybench also shows what you spent your day on and when, how that compares with a usual day, and your week as a calendar of what you actually did. If you're not, never open that page; the tools don't need it.
 
-<img src="docs/images/week.webp" alt="Week page: seven stacked bars, one per day, with top apps, a focus score and a category breakdown">
+<img src="docs/images/week.webp" alt="Week page: a seven-day calendar with each stretch of work at the time it happened, top apps and a focus score">
 
 ## All 22 tools
 
@@ -158,7 +158,7 @@ Each one is a tile. Pin the ones you use to the sidebar and the menu bar, and ig
 | **Ports** | What's listening on each port, from which folder, with a stop button |
 | **Timesheets** | Hours, tokens, commits and meetings per project, as a CSV |
 
-Many of these also work in Apple's **Shortcuts** app, and you can save your settings to a file and load them on another Mac. There are also five themes, on Liquid Glass or solid surfaces, and five tracks of background music made live on your Mac. [All features](docs/FEATURES.md) has the details.
+Many of these also work in Apple's **Shortcuts** app, and you can save your settings to a file and load them on another Mac. It matches your Mac's light or dark look, with two night-sky themes if you want something bolder, and there are five tracks of background music made live on your Mac. [All features](docs/FEATURES.md) has the details.
 
 ## Install
 

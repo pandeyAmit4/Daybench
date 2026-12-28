@@ -8,6 +8,8 @@ final class UsageStore {
     static let shared = UsageStore()
 
     enum Mode: String, CaseIterable {
+        /// Today and Week show the whole sky; everywhere else it's dimmed behind lists and figures.
+        var quietBackground: Bool { self != .day && self != .week }
         case day = "Today", week = "Week", stack = "AI & Code", tools = "Focus", wellness = "Wellness", toolbox = "Toolbox"
         var symbol: String {
             switch self {
@@ -21,12 +23,24 @@ final class UsageStore {
         }
     }
 
-    var themeID: String = Theme.current.id {
+    /// What was picked in Settings: a theme, or "auto" to follow the Mac.
+    var themeID: String = Theme.choice(UserDefaults.standard.string(forKey: "theme")) ?? Theme.automatic {
         didSet {
-            Theme.current = Theme.all.first { $0.id == themeID } ?? .eclipse
             UserDefaults.standard.set(themeID, forKey: "theme")
-            Theme.matchSystemAccent()
+            applyTheme()
         }
+    }
+    /// The theme on screen. Views are rebuilt when it changes.
+    private(set) var lookID: String = Theme.current.id
+    @ObservationIgnored private var appearance: NSKeyValueObservation?
+
+    /// Called when a theme is picked, and when the Mac switches between light and dark.
+    func applyTheme() {
+        let t = Theme.resolve(themeID, systemDark: Theme.systemIsDark)
+        guard t != Theme.current || lookID != t.id else { return }
+        Theme.current = t
+        Theme.matchSystemAccent()
+        lookID = t.id
     }
 
     var glassSurfaces: Bool = Surface.glass {
@@ -55,7 +69,7 @@ final class UsageStore {
     var showWrapped = false
     var settingsPage: SettingsPage = .general
     var deviceFilter: String? { didSet { recompute() } }
-    /// The source being viewed right now. The switcher on Today and Week changes this for the session;
+    /// The source being viewed right now. The Data source menu on Today and Week changes this for the session;
     /// `savedSource` is the default it opens with, changed only by "Save as default" or Settings.
     var preferredSource: SourceKind? = UsageStore.loadSavedSource() { didSet { recompute() } }
     private(set) var savedSource: SourceKind? = UsageStore.loadSavedSource()
@@ -87,9 +101,17 @@ final class UsageStore {
     private(set) var today: DayStats = .empty(Date())
     private(set) var week: [DayStats] = []
     private(set) var weekApps: [AppUsage] = []
-    private(set) var averageDaily: TimeInterval = 0
     private(set) var appHistory: [String: [TimeInterval]] = [:]   // last 7 days per app ending at selected day
     private(set) var insights: [Insight] = []
+    /// The selected day in stretches of one kind of work.
+    private(set) var blocks: [DayBlock] = []
+    /// The same for each day of the week, and the seven days before. Only filled while Week is open.
+    private(set) var weekBlocks: [[DayBlock]] = []
+    private(set) var weekBefore: [DayStats] = []
+    /// Your usual time in each hour, from the days before the selected one.
+    private(set) var usualHours: [TimeInterval] = []
+    /// What you'd usually have by now, or by the end of a past day.
+    private(set) var usualTotal: TimeInterval = 0
     private(set) var isLoading = false
     private(set) var lastRefresh = Date()
     private(set) var revision = 0
@@ -101,6 +123,9 @@ final class UsageStore {
     private let cal = Calendar.current
 
     var isToday: Bool { cal.isDateInToday(selectedDay) }
+
+    /// The time these pages go by. The sample day is always filled until 5 PM, so with sample data it's at least that.
+    var clock: Date { demo ? SampleData.now : Date() }
 
     var availableSources: [SourceKind] {
         SourceKind.allCases.filter { k in
@@ -130,6 +155,10 @@ final class UsageStore {
     }
 
     func start() {
+        applyTheme()
+        appearance = NSApplication.shared.observe(\.effectiveAppearance) { _, _ in
+            DispatchQueue.main.async { UsageStore.shared.applyTheme() }
+        }
         live.onChange = { [weak self] in
             guard let self, self.source == .live else { return }
             self.refreshLive()
@@ -177,8 +206,9 @@ final class UsageStore {
 
     private func loadedRangeCovers(_ d: Date) -> Bool {
         guard let r = loadedRange else { return false }
-        let weekStart = cal.date(byAdding: .day, value: -7, to: d)!
-        return r.start <= weekStart && r.end > d
+        // Two weeks: the one shown, and the one before it to compare with.
+        let start = cal.date(byAdding: .day, value: -13, to: d)!
+        return r.start <= start && r.end > d
     }
 
     func reload(routine: Bool = false) async {
@@ -283,10 +313,20 @@ final class UsageStore {
         weekApps = agg.values.sorted { $0.seconds > $1.seconds }
         appHistory = hist
 
-        // average over previous days that had usage (excludes the selected day)
-        let prior = week.dropLast().filter { $0.total > 5 * 60 }
-        averageDaily = prior.isEmpty ? 0 : prior.reduce(0) { $0 + $1.total } / Double(prior.count)
-        insights = StatsEngine.insights(day: day, average: averageDaily, isToday: isToday)
+        usualHours = DayStory.usualHours(Array(week.dropLast()))
+        usualTotal = isToday ? DayStory.soFar(usualHours, at: clock) : usualHours.reduce(0, +)
+        blocks = DayStory.blocks(day)
+        insights = StatsEngine.insights(day: day, blocks: blocks, isToday: isToday)
+        if mode == .week {
+            weekBlocks = week.map { DayStory.blocks($0, slot: 1800) }
+            let firstDay = cal.date(byAdding: .day, value: -13, to: selectedDay)!
+            // macOS keeps about four weeks. Half a week of records would make this one look busier than it was.
+            let covered = (batch.apps.map(\.start).min() ?? .distantFuture) < cal.date(byAdding: .day, value: 1, to: firstDay)!
+            weekBefore = !covered ? [] : (7..<14).reversed().map { off in
+                let d = StatsEngine.make(day: cal.date(byAdding: .day, value: -off, to: selectedDay)!, batch: batch)
+                return off == 7 && isToday ? DayStory.clipped(d, at: clock) : d
+            }
+        }
         revision += 1
     }
 
@@ -319,9 +359,36 @@ final class UsageStore {
         mode == .week ? "Last 7 days" : selectedDay.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
     }
 
-    var deltaVsAverage: Double? {
-        guard averageDaily > 0 else { return nil }
-        return (day.total - averageDaily) / averageDaily
+    // MARK: words
+
+    /// The page title on Today and Week: what stands out, instead of the page's name.
+    var headline: String {
+        guard mode == .week else { return DayStory.headline(day, unfinished: isToday) }
+        let total = week.reduce(0) { $0 + $1.total }
+        return total > 60 ? "\(Fmt.duration(total)) \(isToday ? "this week" : "that week")" : "Week"
+    }
+
+    var headlineDetail: String {
+        let name = { AppCatalog.shared.name(for: $0) }
+        var parts: [String] = []
+        if mode == .week {
+            let total = week.reduce(0) { $0 + $1.total }
+            guard total > 60 else { return "Your last seven days will appear here." }
+            if !weekBefore.isEmpty {
+                let before = weekBefore.reduce(0) { $0 + $1.total }
+                parts.append(DayStory.change(total, from: before) == nil ? "About the same as the week before"
+                             : "\(Fmt.duration(abs(total - before))) \(total > before ? "more" : "less") than the week before")
+            }
+            if let top = week.max(by: { $0.total < $1.total }) {
+                parts.append("\(top.day.formatted(.dateTime.weekday(.wide))) was the longest day, with \(Fmt.duration(top.total))")
+            }
+            if let m = DayStory.mostly(weekApps, total: total, name: name) { parts.append(m) }
+        } else {
+            guard day.total > 60 else { return isToday ? "Your day will appear here as you work." : "Nothing was recorded." }
+            if let c = DayStory.comparison(day.total, usual: usualTotal, unfinished: isToday) { parts.append(c) }
+            if let m = DayStory.mostly(day.apps, total: day.total, name: name) { parts.append(m) }
+        }
+        return parts.joined(separator: ". ") + (parts.isEmpty ? "" : ".")
     }
 
     var menuBarTitle: String {

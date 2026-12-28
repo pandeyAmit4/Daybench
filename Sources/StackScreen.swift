@@ -1,9 +1,35 @@
 import SwiftUI
 
-struct StackScreen: View {
-    @Environment(\.narrowLayout) private var narrow
-    @State private var stack = StackStore.shared
+/// What your AI tools are doing, apart from the apps and workspaces you set up now and then.
+enum StackTab: String, CaseIterable {
+    case activity = "Activity", tools = "Tools & Workspaces"
+    static let key = "stack.tab"
 
+    /// Agent cards and notifications open the page on what they're about.
+    @MainActor static func showActivity() {
+        UserDefaults.standard.set(StackTab.activity.rawValue, forKey: key)
+        UsageStore.shared.mode = .stack
+    }
+}
+
+struct StackScreen: View {
+    @AppStorage(StackTab.key) private var tab = StackTab.activity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Picker("Show", selection: $tab) {
+                ForEach(StackTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden().controlSize(.large).fixedSize()
+            switch tab {
+            case .activity: StackActivity()
+            case .tools: StackTools()
+            }
+        }
+    }
+}
+
+private struct StackActivity: View {
     var body: some View {
         VStack(spacing: 18) {
             TokenHeroCard()
@@ -15,21 +41,28 @@ struct StackScreen: View {
                 TokenToolsCard()
                 TokenBreakdownCard()
             }
-            AdaptiveColumns(equalHeight: false) {
-                LoopCard()
-                WorkspacesCard().frame(width: narrow ? nil : 420)
+            LoopCard()
+        }
+        // The loop needs to know which apps are assistants and which are editors.
+        .onAppear { StackStore.shared.discover(); TokenStore.shared.refresh() }
+    }
+}
+
+private struct StackTools: View {
+    @State private var stack = StackStore.shared
+
+    var body: some View {
+        VStack(spacing: 18) {
+            AdaptiveColumns {
+                WorkspacesCard()
+                SubscriptionCard()
             }
-            .frame(height: narrow ? nil : 262)
             AdaptiveColumns {
                 StackListCard(kind: .ai)
                 StackListCard(kind: .ide)
             }
-            AdaptiveColumns {
-                SubscriptionCard()
-                MemoryCard()
-            }
         }
-        .onAppear { stack.discover(); stack.startMonitoring(); TokenStore.shared.refresh() }
+        .onAppear { stack.startMonitoring() }
         .onDisappear { stack.stopMonitoring() }
     }
 }
@@ -38,6 +71,7 @@ struct StackScreen: View {
 
 struct LoopCard: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
     @State private var stack = StackStore.shared
 
     var body: some View {
@@ -47,7 +81,8 @@ struct LoopCard: View {
         let catalog = AppCatalog.shared
         VStack(alignment: .leading, spacing: 14) {
             CardHeader(title: "AI ↔ Code loop", symbol: "arrow.triangle.2.circlepath", trailing: store.isToday ? "today" : store.dateTitle.lowercased())
-            HStack(alignment: .top, spacing: 26) {
+            let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) : AnyLayout(HStackLayout(alignment: .top, spacing: 26))
+            layout {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(h.precise ? "\(h.handoffs)" : "\(h.pairedHours)")
@@ -80,7 +115,7 @@ struct LoopCard: View {
                         StatTile(symbol: "sparkles", title: "Per AI visit", value: h.medianAIStint.map(Fmt.duration) ?? "–", tint: Category.ai.color)
                     }
                     if !h.topPairs.isEmpty {
-                        Text("MOST-USED PAIRS").font(.system(size: 9.5, weight: .bold)).tracking(1.3).foregroundStyle(Ink.o(0.45))
+                        Text("Most-used pairs").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.o(0.45))
                         ForEach(Array(h.topPairs.enumerated()), id: \.offset) { _, p in
                             HStack(spacing: 6) {
                                 AppIcon(id: p.ai, size: 18)
@@ -379,41 +414,5 @@ struct SubscriptionCard: View {
         if days >= 2 { return ("Regular", Theme.current.accent) }
         if days == 1 { return ("Rarely used", Category.social.color) }
         return ("Unused", Category.play.color)
-    }
-}
-
-// MARK: - Memory
-
-struct MemoryCard: View {
-    @Environment(UsageStore.self) private var store
-    @State private var stack = StackStore.shared
-
-    var body: some View {
-        let total = stack.memory.values.reduce(0, +)
-        let idle = stack.idleHeavy(day: store.today)
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Memory", symbol: "memorychip", trailing: total > 0 ? "\(StackStore.bytes(total)) in use" : nil)
-            if idle.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(Category.connect.color)
-                    Text(total > 0 ? "No heavy app is sitting idle." : "Measuring…").font(.system(size: 12)).foregroundStyle(Ink.o(0.65))
-                }
-            } else {
-                Text("Open but idle, and holding memory:").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.6))
-                ForEach(idle.prefix(3), id: \.0) { id, mem, idleFor in
-                    HStack(spacing: 10) {
-                        AppIcon(id: id, size: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(AppCatalog.shared.name(for: id)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.c)
-                            Text("\(StackStore.bytes(mem)) · idle \(Fmt.duration(idleFor))").font(.system(size: 10.5)).foregroundStyle(Ink.o(0.5))
-                        }
-                        Spacer()
-                        Button("Quit") { stack.quit(id) }.softButton(compact: true)
-                    }
-                }
-            }
-        }
-        .glassCard()
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 }

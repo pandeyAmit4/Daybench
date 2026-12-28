@@ -269,14 +269,14 @@ struct SetupOverlay: View {
             .padding(28)
             .frame(maxWidth: 680)
             .background {
-                if Surface.effectiveGlass {
+                if Surface.glassCards {
                     Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.25 : 0.55)), in: shape)
                 } else {
                     shape.fill(t.solidFill).background(shape.fill(t.base))
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.12), lineWidth: t.borderWidth))
+            .overlay(shape.strokeBorder(Surface.highContrast || !Surface.glassCards ? t.borderStroke : Color.white.opacity(0.12), lineWidth: t.borderWidth))
             .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
             .padding(20)
             .transition(.scale(scale: 0.94).combined(with: .opacity))

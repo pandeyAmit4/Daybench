@@ -217,7 +217,7 @@ private struct BudgetEditor: View {
             Picker("Count in", selection: $unit) {
                 Text("Estimated cost").tag(TokenBudget.Unit.dollars); Text("Tokens").tag(TokenBudget.Unit.tokens)
             }
-            .pickerStyle(.segmented).labelsHidden()
+            .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden()
             HStack {
                 if unit == .dollars { Text("$") }
                 TextField("Amount", text: $text).textFieldStyle(.roundedBorder).frame(width: 100).onSubmit(save)

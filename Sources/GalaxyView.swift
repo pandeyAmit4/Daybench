@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import MetalKit
 
-/// The dark themes' background, drawn on the GPU: layered nebula, a tilted spiral galaxy with dust lanes and
+/// The sky behind Crimson and Eclipse, drawn on the GPU: layered nebula, a tilted spiral galaxy with dust lanes and
 /// resolved stars, and five depths of stars. It's a still picture, drawn again only when the window's size or the
 /// theme changes, so it costs nothing while it's on screen.
 struct GalaxyBackground: NSViewRepresentable {

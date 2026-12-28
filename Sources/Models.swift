@@ -340,7 +340,8 @@ enum StatsEngine {
         return stats
     }
 
-    static func insights(day: DayStats, average: TimeInterval, isToday: Bool) -> [Insight] {
+    /// Things the page doesn't already say in its title or figures.
+    static func insights(day: DayStats, blocks: [DayBlock], isToday: Bool) -> [Insight] {
         var out: [Insight] = []
         guard day.total > 60 else {
             return [Insight(symbol: "moon.stars", tint: .indigo, text: isToday ? "A quiet sky so far. Usage will appear as you work." : "No screen time recorded for this day.")]
@@ -353,27 +354,20 @@ enum StatsEngine {
             out.append(Insight(symbol: "flame", tint: Category.social.color,
                                text: "Peak hour was \(Fmt.hour(h)): \(Fmt.duration(day.hourTotal(h))), mostly \(topName)."))
         }
-        if day.longestFocus >= 20 * 60, let s = day.longestFocusStart {
+        if day.longestFocus < 20 * 60, day.total >= 2 * 3600 {
             out.append(Insight(symbol: "scope", tint: Category.develop.color,
-                               text: "Longest deep-focus run: \(Fmt.duration(day.longestFocus)), starting \(Fmt.time(s))."))
-        } else {
-            out.append(Insight(symbol: "scope", tint: Category.develop.color,
-                               text: "No deep-focus stretch over 20m. Try one notification-free block."))
+                               text: "No deep-focus stretch over 20m\(isToday ? " yet" : ""). Try one notification-free block."))
         }
-        if average > 0 {
-            let diff = day.total - average
-            let word = diff >= 0 ? "over" : "under"
-            if abs(diff) >= 10 * 60 {
-                out.append(Insight(symbol: diff >= 0 ? "arrow.up.right" : "arrow.down.right", tint: diff >= 0 ? Category.play.color : Category.connect.color,
-                                   text: "\(Fmt.duration(abs(diff))) \(word) your daily average of \(Fmt.duration(average))\(isToday ? " so far" : "")."))
-            } else {
-                out.append(Insight(symbol: "equal", tint: Category.connect.color, text: "Right on your daily average of \(Fmt.duration(average))."))
-            }
+        if day.total >= 2 * 3600 {
+            let pause = DayStory.longestBreak(blocks)
+            out.append(Insight(symbol: "cup.and.saucer", tint: Category.connect.color,
+                               text: pause.map { $0.length >= 20 * 60 } == true
+                                   ? "Longest break: \(Fmt.duration(pause!.length)), from \(Fmt.time(pause!.start))."
+                                   : "No break longer than 20m\(isToday ? " yet" : "")."))
         }
-        if let switches = day.switches, switches > 0 {
-            let every = day.total / Double(switches) / 60
-            out.append(Insight(symbol: "arrow.triangle.swap", tint: Category.work.color,
-                               text: "\(switches) app switches, about one every \(String(format: every < 10 ? "%.1f" : "%.0f", every)) min."))
+        if let n = day.notifications, n > 0, let top = day.apps.max(by: { $0.notifications < $1.notifications }), top.notifications > 0 {
+            out.append(Insight(symbol: "bell.badge", tint: Category.social.color,
+                               text: "\(n) notification\(n == 1 ? "" : "s"), most from \(catalog.name(for: top.bundleID))."))
         } else if let top = day.apps.first {
             let share = Int((top.seconds / day.total * 100).rounded())
             out.append(Insight(symbol: "chart.pie", tint: top.category.color,

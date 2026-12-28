@@ -513,7 +513,7 @@ struct ScreenshotsView: View {
                         Picker("Style", selection: $model.style) {
                             ForEach(BlurStyle.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        .pickerStyle(.segmented).labelsHidden().frame(width: 150)
+                        .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden().frame(width: 150)
                         Button("Undo") { model.undoRegion() }
                             .softButton(compact: true).disabled(model.regions.isEmpty)
                             .keyboardShortcut("z", modifiers: [.command])

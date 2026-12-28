@@ -5,6 +5,7 @@ import SwiftUI
 /// The day's token use across every AI tool, what it was made of, and the last seven days by tool.
 struct TokenHeroCard: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.narrowLayout) private var narrow
     @State private var tokens = TokenStore.shared
     @State private var hoverDay: Int?
 
@@ -19,7 +20,8 @@ struct TokenHeroCard: View {
             if tokens.lastScan != nil && tokens.harnesses.isEmpty {
                 empty
             } else {
-                HStack(alignment: .top, spacing: 30) {
+                let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 22)) : AnyLayout(HStackLayout(alignment: .top, spacing: 30))
+                layout {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(Fmt.tokens(day.total))
@@ -32,8 +34,8 @@ struct TokenHeroCard: View {
                             .font(.system(size: 11.5)).foregroundStyle(Ink.o(0.6))
                             .fixedSize(horizontal: false, vertical: true)
                         composition(day)
-                        HStack(spacing: 8) {
-                            // Only the tools used that day, so four names never squeeze into one row.
+                        FlowRow(spacing: 8) {
+                            // Only the tools used that day. They wrap when there's no room.
                             ForEach(tokens.harnesses.filter { tokens.totals(on: store.selectedDay, $0).total > 0 }, id: \.self) { h in
                                 let v = tokens.totals(on: store.selectedDay, h)
                                 HStack(spacing: 6) {
@@ -78,12 +80,13 @@ struct TokenHeroCard: View {
                 }
             }
             .frame(height: 8)
-            HStack(spacing: 12) {
+            FlowRow(spacing: 12) {
                 ForEach(parts, id: \.0) { p in
                     HStack(spacing: 4) {
                         Circle().fill(p.2).frame(width: 6, height: 6)
                         Text("\(p.0) \(Fmt.tokens(p.1))").font(.system(size: 10.5)).foregroundStyle(Ink.o(0.6)).monospacedDigit()
                     }
+                    .lineLimit(1).fixedSize()
                 }
             }
         }
@@ -94,7 +97,7 @@ struct TokenHeroCard: View {
         let maxV = max(week.map { $0.per.values.reduce(0) { $0 + $1.total } }.max() ?? 1, 1)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("LAST 7 DAYS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(Ink.o(0.45))
+                Text("Last 7 days").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.o(0.45))
                 Spacer()
                 Text(hoverDay.map { i in "\(week[i].day.formatted(.dateTime.weekday(.wide))): \(Fmt.tokens(week[i].per.values.reduce(0) { $0 + $1.total }))" }
                      ?? "\(Fmt.tokens(total.total))\(total.cost > 0 ? " · about \(Fmt.usd(total.cost))" : "") · \(total.requests) requests")
@@ -207,7 +210,7 @@ struct TokenBreakdownCard: View {
                     Text("Projects").tag(false)
                     Text("Models").tag(true)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden().fixedSize()
             }
             if rows.isEmpty {
                 Text("Nothing logged in the last 7 days.").font(.system(size: 12)).foregroundStyle(Ink.o(0.5)).padding(.vertical, 20)

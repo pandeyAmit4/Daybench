@@ -125,7 +125,7 @@ struct CoachView: View {
         let tint = model.current.area.tint
         ZStack {
             t.base
-            RadialGradient(colors: [tint.opacity(t.isLight ? 0.16 : 0.22), .clear], center: .top, startRadius: 0, endRadius: 520)
+            RadialGradient(colors: [tint.opacity(t.stars ? 0.22 : 0), .clear], center: .top, startRadius: 0, endRadius: 520)
                 .animation(.smooth(duration: 0.8), value: model.index)
             VStack(spacing: 0) {
                 header(t)
@@ -149,8 +149,8 @@ struct CoachView: View {
     private func header(_ t: Theme) -> some View {
         VStack(spacing: 10) {
             HStack {
-                Text(model.routine.name.uppercased())
-                    .font(.system(size: 11, weight: .bold)).tracking(1.8).foregroundStyle(Ink.o(0.6))
+                Text(model.routine.name)
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.o(0.6))
                 Spacer()
                 if !model.finished {
                     Text("\(model.index + 1) of \(model.stretches.count)")
@@ -217,7 +217,7 @@ struct CoachView: View {
                 if s.sided && model.switched && model.elapsed - model.duration / 2 < 2.5 {
                     Text("Switch sides")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(t.isLight ? .white : t.base)
+                        .foregroundStyle(Theme.text(on: tint))
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .background(Capsule().fill(tint))
                         .offset(y: 146)
@@ -243,7 +243,7 @@ struct CoachView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(i + 1)")
                             .font(.system(size: 11, weight: .bold, design: t.numeralDesign))
-                            .foregroundStyle(on ? (t.isLight ? .white : t.base) : Ink.o(0.5))
+                            .foregroundStyle(on ? Theme.text(on: tint) : Ink.o(0.5))
                             .frame(width: 20, height: 20)
                             .background(Circle().fill(on ? tint : Ink.o(0.08)))
                         Text(step)
@@ -283,7 +283,7 @@ struct CoachView: View {
 
             Button { model.paused.toggle() } label: {
                 Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 22))
-                    .foregroundStyle(t.isLight ? .white : t.base)
+                    .foregroundStyle(Theme.text(on: tint))
                     .frame(width: 66, height: 66)
                     .background(Circle().fill(tint))
             }
@@ -312,7 +312,7 @@ struct CoachView: View {
                 .font(.system(size: 14)).foregroundStyle(Ink.o(0.7))
             HStack(spacing: 10) {
                 summaryTile("\(w.movesToday.count)", "routines today", tint)
-                summaryTile("\(w.eyeRestsToday)", "eye rests", Category.work.color)
+                summaryTile("\(w.eyeRestsToday)", "eye rests", Theme.current.eyes)
                 summaryTile("\(w.glassesToday)/\(w.settings.waterGoal)", "glasses", Theme.current.water)
             }
             .padding(.top, 6)

@@ -298,6 +298,7 @@ class FloatingBar {
     func show() {
         let p = panel ?? makePanel()
         panel = p
+        p.hasShadow = !Surface.glassCards   // glass brings its own
         p.contentView = NSHostingView(rootView: content()
             .environment(UsageStore.shared)
             .preferredColorScheme(Theme.current.isLight ? .light : .dark))
@@ -406,14 +407,14 @@ struct CommandBarView: View {
         }
         .frame(width: 660)
         .background {
-            if Surface.effectiveGlass {
+            if Surface.glassCards {
                 Color.clear.glassEffect(.regular.tint(t.base.opacity(t.isLight ? 0.2 : 0.5)), in: shape)
             } else {
                 shape.fill(t.solidFill).background(shape.fill(t.base))
             }
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Surface.highContrast ? t.borderStroke : Color.white.opacity(t.isLight ? 0.5 : 0.14), lineWidth: t.borderWidth))
+        .overlay(shape.strokeBorder(Surface.highContrast || !Surface.glassCards ? t.borderStroke : Color.white.opacity(0.14), lineWidth: t.borderWidth))
         .onKeyPress(.escape) { close(); return .handled }
         .onAppear { focused = true }
         .tint(t.accent)

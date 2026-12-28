@@ -444,7 +444,7 @@ final class ToolsStore {
         let catalog = AppCatalog.shared
         var lines = ["## Daybench · \(d.day.formatted(.dateTime.weekday(.wide).month(.wide).day()))",
                      "",
-                     "- **Screen time:** \(Fmt.duration(d.total))\(store.averageDaily > 0 ? " (7-day avg \(Fmt.duration(store.averageDaily)))" : "")",
+                     "- **Screen time:** \(Fmt.duration(d.total))\(DayStory.comparison(d.total, usual: store.usualTotal, unfinished: store.isToday).map { " (\($0.lowercased()))" } ?? "")",
                      "- **Focus score:** \(Int(d.focusScore.rounded())) · deep work \(Fmt.duration(d.deepTime)) · longest run \(Fmt.duration(d.longestFocus))"]
         if let s = d.switches { lines.append("- **App switches:** \(s)") }
         lines.append("")

@@ -103,7 +103,7 @@ struct HydrationCard: View {
                         Button { withAnimation(.spring) { w.logGlass() } } label: {
                             Label("Add a glass", systemImage: "plus")
                         }
-                        .buttonStyle(TintButtonStyle(tint: t.water))
+                        .buttonStyle(TintButtonStyle(tint: t.accentFill))
                         Button("Undo") { withAnimation(.spring) { w.undoGlass() } }
                             .softButton(compact: true)
                             .disabled(w.glassesToday == 0)
@@ -264,7 +264,7 @@ struct MovementCard: View {
                 .frame(width: 100, height: 100)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("SUGGESTED NOW").font(.system(size: 9.5, weight: .bold)).tracking(1.4).foregroundStyle(tint)
+                    Text("Suggested now").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Ink.o(0.55))
                     HStack(spacing: 10) {
                         Image(systemName: routine.symbol).font(.system(size: 18)).foregroundStyle(tint)
                             .frame(width: 38, height: 38).background(Circle().fill(tint.opacity(0.15)))
@@ -276,7 +276,7 @@ struct MovementCard: View {
                     }
                     Text(why).font(.system(size: 12)).foregroundStyle(Ink.o(0.75)).fixedSize(horizontal: false, vertical: true)
                     Button { w.startRoutine(routine) } label: { Label("Start guided stretch", systemImage: "play.fill") }
-                        .buttonStyle(TintButtonStyle(tint: tint))
+                        .buttonStyle(TintButtonStyle(tint: Theme.current.accentFill))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -311,7 +311,7 @@ struct MovementCard: View {
                         } label: {
                             Label("Start \(custom.stretches.count)-stretch reset · \(Fmt.duration(TimeInterval(custom.seconds)))", systemImage: "play.fill")
                         }
-                        .buttonStyle(TintButtonStyle(tint: tint))
+                        .buttonStyle(TintButtonStyle(tint: Theme.current.accentFill))
                         Button("Clear") { withAnimation(.smooth) { tightAreas.removeAll() } }
                             .softButton(compact: true)
                     }
@@ -390,7 +390,7 @@ struct EyesCard: View {
     private let duration: Double = 20
 
     var body: some View {
-        let tint = Category.work.color
+        let tint = Theme.current.eyes
         let t = Theme.current
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
@@ -462,7 +462,7 @@ struct EyesCard: View {
                     }
                     Spacer(minLength: 8)
                     Button("Rest 20s") { start() }
-                        .buttonStyle(TintButtonStyle(tint: tint))
+                        .buttonStyle(TintButtonStyle(tint: Theme.current.accentFill))
                 }
             }
         }
@@ -505,7 +505,7 @@ private struct EyesSettingsPopover: View {
     @State private var w = WellnessStore.shared
 
     var body: some View {
-        let tint = Category.work.color
+        let tint = Theme.current.eyes
         let s = w.settings
         VStack(alignment: .leading, spacing: 14) {
             Text("Eye rest reminders").font(.system(size: 14, weight: .semibold))
@@ -646,7 +646,7 @@ struct BreathingCard: View {
                     }
                     Spacer(minLength: 8)
                     Button("Breathe · 1m") { start() }
-                        .buttonStyle(TintButtonStyle(tint: tint))
+                        .buttonStyle(TintButtonStyle(tint: Theme.current.accentFill))
                 }
             }
         }

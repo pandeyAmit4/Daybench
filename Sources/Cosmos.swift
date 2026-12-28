@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// The light theme's background, and the fallback where the GPU galaxy isn't available: a mesh of the theme's light
-/// with a signature layer on top (aurora curtains, embers, nebula or bokeh on paper). A still picture.
+/// The sky of Crimson and Eclipse where the GPU galaxy isn't available: a mesh of the theme's light with dust or
+/// embers on top. A still picture.
 /// `mood` (0…1, the focus score) gently raises the light when you're focused.
 struct CosmosBackground: View {
     var mood: Double
@@ -26,14 +26,6 @@ struct CosmosBackground: View {
         }
     }()
 
-    private static let bokeh: [Mote] = {
-        var rng = SampleData.RNG(state: 3)
-        return (0..<16).map { _ in
-            Mote(x: rng.next(), speed: rng.range(0.004, 0.012), sway: rng.range(0.02, 0.06),
-                 phase: rng.range(0, 6.28), size: CGFloat(rng.range(60, 220)), depth: rng.range(0.2, 1))
-        }
-    }()
-
     var body: some View {
         let theme = Theme.current
         let t = 42.0    // the moment it shows
@@ -42,7 +34,7 @@ struct CosmosBackground: View {
             mesh(t, theme)
             signature(t, theme)
             if theme.stars { starfield(t, theme) }
-            if theme.isLight { paperGrain } else { vignette }
+            vignette
         }
         .drawingGroup()
         .ignoresSafeArea()
@@ -82,46 +74,9 @@ struct CosmosBackground: View {
     @ViewBuilder
     private func signature(_ t: Double, _ theme: Theme) -> some View {
         switch theme.id {
-        case "aurora": aurora(t, theme)
         case "eclipse": ZStack { rays(t, theme); motes(t, color: theme.glows[0], rising: true) }
-        case "daylight": bokehLayer(t, theme)
         default: ZStack { motes(t, color: theme.starTint, rising: false); meteors(t, theme) }
         }
-    }
-
-    /// Curtains of polar light: wavy bands, bright at the lower hem and fading upward, shimmering along their length.
-    private func aurora(_ t: Double, _ theme: Theme) -> some View {
-        Canvas { ctx, size in
-            let w = size.width, h = size.height
-            let bands: [(Color, Double, Double, Double)] = [   // color, baseline, height, speed
-                (theme.glows[0], 0.34, 0.30, 0.12),
-                (theme.glows[1], 0.46, 0.22, 0.09),
-                (theme.glows[2], 0.28, 0.26, 0.07),
-            ]
-            let n = 110
-            ctx.blendMode = .screen
-            for (bi, band) in bands.enumerated() {
-                let (c, baseY, height, speed) = band
-                let seg = w / CGFloat(n)
-                for s in 0..<n {
-                    let xn = Double(s) / Double(n)
-                    let x = CGFloat(xn) * w
-                    let wave = 0.07 * sin(xn * 6.28 * 1.2 + t * speed + Double(bi) * 2) + 0.025 * sin(xn * 6.28 * 4.5 - t * speed * 2.6)
-                    let hem = CGFloat(baseY + wave) * h
-                    let shimmer = 0.55 + 0.45 * sin(xn * 31 + t * 0.9 + Double(bi)) * sin(xn * 7 - t * 0.35)
-                    let top = hem - CGFloat(height * (0.7 + 0.3 * shimmer)) * h
-                    let a = 0.32 * shimmer * (0.6 + 0.4 * sin(xn * 3.14))
-                    let rect = CGRect(x: x, y: top, width: seg + 1, height: hem - top + 6)
-                    ctx.fill(Path(rect), with: .linearGradient(
-                        Gradient(stops: [.init(color: c.opacity(0), location: 0),
-                                         .init(color: c.opacity(a * 0.5), location: 0.7),
-                                         .init(color: c.opacity(a), location: 0.96),
-                                         .init(color: c.opacity(0), location: 1)]),
-                        startPoint: CGPoint(x: x, y: top), endPoint: CGPoint(x: x, y: rect.maxY)))
-                }
-            }
-        }
-        .blur(radius: 10)
     }
 
     /// Slow sun rays fanning from beyond the top-right corner.
@@ -193,24 +148,6 @@ struct CosmosBackground: View {
         }
     }
 
-    /// Big soft circles of colored light drifting over paper.
-    private func bokehLayer(_ t: Double, _ theme: Theme) -> some View {
-        Canvas { ctx, size in
-            ctx.blendMode = .multiply
-            for (i, b) in Self.bokeh.enumerated() {
-                let c = theme.glows[i % theme.glows.count]
-                let x = (b.x + t * b.speed * 0.2).truncatingRemainder(dividingBy: 1.3) - 0.15
-                let y = 0.5 + 0.42 * sin(t * b.speed + b.phase)
-                let px = CGFloat(x) * size.width
-                let py = CGFloat(y) * size.height
-                let r = b.size * CGFloat(0.8 + 0.2 * sin(t * 0.3 + b.phase))
-                ctx.opacity = 0.18 + 0.12 * b.depth
-                ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)),
-                         with: .radialGradient(Gradient(colors: [c, c.opacity(0)]), center: CGPoint(x: px, y: py), startRadius: r * 0.2, endRadius: r))
-            }
-        }
-    }
-
     // MARK: Stars
 
     private func starfield(_ t: Double, _ theme: Theme) -> some View {
@@ -238,17 +175,5 @@ struct CosmosBackground: View {
     private var vignette: some View {
         RadialGradient(colors: [.clear, .black.opacity(0.55)], center: .center, startRadius: 320, endRadius: 1150)
             .allowsHitTesting(false)
-    }
-
-    private var paperGrain: some View {
-        Canvas { ctx, size in
-            var rng = SampleData.RNG(state: 9)
-            for _ in 0..<1400 {
-                let p = CGPoint(x: rng.next() * size.width, y: rng.next() * size.height)
-                ctx.opacity = rng.range(0.02, 0.06)
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x, y: p.y, width: 1.2, height: 1.2)), with: .color(.black))
-            }
-        }
-        .allowsHitTesting(false)
     }
 }

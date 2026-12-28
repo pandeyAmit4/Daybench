@@ -172,7 +172,7 @@ struct ConverterView: View {
                 ToolCard("Settings", symbol: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 13) {
                         option("Images to") {
-                            Picker("Images to", selection: $model.options.format) { ForEach(Convert.ImageFormat.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                            Picker("Images to", selection: $model.options.format) { ForEach(Convert.ImageFormat.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).tint(Theme.current.accentFill)
                         }
                         option("Longest side") {
                             Picker("Longest side", selection: $model.options.maxSide) {
@@ -188,7 +188,7 @@ struct ConverterView: View {
                         option("Videos to MP4") {
                             Picker("Videos to MP4", selection: $model.options.video) {
                                 Text("4K").tag(AVAssetExportPreset3840x2160); Text("1080p").tag(AVAssetExportPreset1920x1080); Text("720p").tag(AVAssetExportPreset1280x720)
-                            }.pickerStyle(.segmented)
+                            }.pickerStyle(.segmented).tint(Theme.current.accentFill)
                         }
                         Toggle("Leave out location and camera details", isOn: $model.options.strip).toggleStyle(.switch).controlSize(.small).font(.system(size: 12.5))
                         Text("PDFs are made smaller by compressing the pictures in them.").font(.system(size: 11.5)).foregroundStyle(Ink.o(0.55))

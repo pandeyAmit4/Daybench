@@ -276,19 +276,6 @@ final class StackStore {
         (UsageStore.shared.appHistory[id] ?? []).filter { $0 >= 60 }.count
     }
 
-    /// Running stack apps that haven't been used for a while but hold a lot of memory.
-    func idleHeavy(day: DayStats) -> [(String, UInt64, TimeInterval)] {
-        let now = Date()
-        return running.keys.compactMap { id in
-            guard let mem = memory[id], mem > 400 * 1024 * 1024 else { return nil }
-            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id { return nil }
-            let lastUse = day.sessions.filter { $0.bundleID == id }.map(\.end).max()
-            let idle = lastUse.map { now.timeIntervalSince($0) } ?? 3 * 3600
-            return idle >= 45 * 60 ? (id, mem, idle) : nil
-        }
-        .sorted { $0.1 > $1.1 }
-    }
-
     nonisolated static func bytes(_ b: UInt64) -> String {
         let gb = Double(b) / 1_073_741_824
         return gb >= 1 ? String(format: "%.1f GB", gb) : String(format: "%.0f MB", Double(b) / 1_048_576)

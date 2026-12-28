@@ -6,15 +6,19 @@ Everything Daybench does, and how each number is worked out. For the short versi
 
 ### Today
 
-A 24-hour dial of screen time, colored by category. Hover over an hour, or click an app to see only its time.
+The title says what stood out, and how today compares with your usual day **by this time**, so an afternoon isn't measured against whole days. Your usual day is the average of the days with any use in the six before.
 
+- **Dial:** each hour's screen time, colored by category. The thin outline is your usual day. Hover over an hour, or click an app in the list to see only its time.
+- **Your day so far:** the day in stretches of one kind of work, with the app you used most in each. Every quarter hour counts toward the category it was mostly spent in, and a single quarter of something else doesn't break a stretch. Exact sessions run underneath.
 - **Focus score (0 to 100):** the share of your time spent in focused apps. Each category has a weight: Build, Work and Create count fully, AI 0.9, Browse 0.45, Connect 0.4, Social 0.05 and Play 0. System time is left out. More than 20 app switches an hour lowers the score, by 18% at most.
 - **Deep work:** time in Build, Work, Create and AI apps.
 - **Longest run:** the longest stretch of deep work, allowing detours under 90 seconds and gaps under 2 minutes.
 
 ### Week
 
-Seven days side by side. Click a day to open it. The week's focus score is weighted by each day's hours, so a short Sunday doesn't count as much as a long Monday.
+A calendar of what you did, with each stretch of work at the time it happened, in half hours. Click a day to open it. Three or more hours in a row that you never used are squeezed together. The week's focus score is weighted by each day's hours, so a short Sunday doesn't count as much as a long Monday.
+
+**What changed** compares each app with the week before, up to the same time of day. macOS keeps about four weeks, so older weeks may have nothing to compare with.
 
 ### Data sources
 
@@ -29,6 +33,8 @@ Switch between them at the top of Today and Week. **Save as default** keeps your
 | Live tracking | Recorded by Daybench | No permission, starts the day you install |
 
 ### AI & Code
+
+Two tabs. **Activity** has tokens, agents and the burn meter. **Tools & Workspaces** has your assistants and editors, how much you use each, and sets of apps to open together.
 
 - **Tokens** by tool, project and model, split into new input, cache reads, cache writes and output. Requests that appear in more than one log are counted once. Covers the last 30 days.
 - **Estimated cost:** what those tokens would cost at the public API prices of Anthropic and OpenAI, including cheaper cache reads, long-context rates and fast mode. The prices are in `Sources/TokenCost.swift`, last checked in December 2026. Antigravity and models without a known price are left out, never counted as free. On a subscription it's a measure of use, not your bill.
@@ -57,8 +63,8 @@ A card with your screen time, focus score, longest run, AI tokens and top apps. 
 
 ### Focus
 
-- **Focus sessions** of any length. Shielded categories are hidden when you switch to them.
-- **App limits** for one app or a whole category. You get a warning at 80%. When time's up the app is hidden each time it comes to the front, and you can take 15 more minutes. You can turn hiding off for any limit.
+- **Focus sessions** of any length. Distracting apps are hidden when you switch to them; choose which kinds behind the **⚙** button.
+- **App limits** for one app or a whole category. You get a warning at 80%. When time's up the app is hidden each time it comes to the front, and you can take 15 more minutes. The **…** button changes, pauses or removes a limit, and turns hiding off.
 - **Daily goals** for screen time and deep work, a break reminder and a wind-down nudge.
 - **Reports:** a day or week as CSV, or a summary to paste into a journal.
 
@@ -140,7 +146,7 @@ It's cautious by design:
 - *AI models from Hugging Face:* each model and dataset in `~/.cache/huggingface`, with its size and last known use. macOS doesn't record every use, so the date can be too early. Models can share files; one that another model uses stays. Files left by models that are already gone are listed too.
 - *Hidden folders:* other folders over 250 MB that Finder doesn't show, such as downloaded packages. Only folders in `~/.cache` and `~/.npm` can be removed here, because tools can download them again. **Select All** skips caches Daybench doesn't recognize, so look inside those first. The rest can hold settings or history.
 
-**Memory** shows memory pressure and the apps using the most, each with its helpers. Quit one from the list, or right-click for Force Quit. If a script has started hidden copies of an app, it says so and can quit those too. With hidden copies around, clicking the app's icon may do nothing. It doesn't "free" memory in other ways, because macOS already does that itself.
+**Memory** shows memory pressure and the apps using the most, each with its helpers. Apps over 400 MB that haven't been in front for 45 minutes come first, because they're the easiest to quit. Quit one from the list, or right-click for Force Quit. If a script has started hidden copies of an app, it says so and can quit those too. With hidden copies around, clicking the app's icon may do nothing. It doesn't "free" memory in other ways, because macOS already does that itself.
 
 Moving something to the Trash frees space only once you empty it. Without Full Disk Access, the downloads and large files tabs start looking when you open them.
 
@@ -196,9 +202,9 @@ Daybench exposes native actions to macOS **Shortcuts** (App Intents): Keep Mac A
 
 Settings → Data & Access includes **Export…** and **Import…** to back up or move your Daybench preferences (theme, surfaces, pinned tools, shortcuts, focus limits, wellness schedule, custom Tidy rules, world clock cities, workspaces and clipboard privacy settings) as JSON. Clipboard history and usage logs are never exported.
 
-## Active now strip
+## Active now
 
-When Keep Awake, a focus session, ambient music, active AI agents, pinned screenshots or call quiet mode are running, a compact **Active now** strip appears below the page header with one-click jump and stop controls. When nothing is running, it stays hidden.
+When Keep Awake, a focus session, ambient music, active AI agents, pinned screenshots or call quiet mode are running, a compact **Active now** line appears below the page header with one-click jump and stop controls. When nothing is running, it stays hidden.
 
 ## New versions
 
@@ -210,4 +216,8 @@ Closing the window leaves Daybench in the menu bar without a Dock icon. The pane
 
 ## Appearance
 
-Five themes: Crimson (the default), Eclipse, Aurora, Nebula and Daylight. Surfaces can be Liquid Glass or solid, and automatically switch to solid when macOS **Reduce Transparency** is enabled, with crisper text and borders when **Increase Contrast** is on. Backgrounds are still pictures, to save battery.
+The sidebar closes by itself when the window gets small, and comes back when it grows. The button at the top left, or **View → Show Sidebar**, opens it at any size. If you hide it yourself in a large window, it stays hidden.
+
+Daybench matches your Mac: light when it's light, dark when it's dark, in plain grays with one blue. You can also keep it always light or always dark, or pick **Crimson** or **Eclipse**, two dark themes with a night sky behind the pages. The category colors in Light and Dark were chosen by measuring them, so people with color blindness can tell them apart too.
+
+Surfaces can be Liquid Glass or solid, and automatically switch to solid when macOS **Reduce Transparency** is enabled, with crisper text and borders when **Increase Contrast** is on. In Light and Dark, cards are always solid, and glass is for the toolbar, main buttons and reminders. The skies are still pictures, to save battery: Today and Week show them in full, and every other page dims them, so names and numbers stay easy to read. Buttons that move files to the Trash are deep red with a trash icon in every theme.

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3 (2026-12-28)
+
+**New**
+- **A new look**: plain grays and one blue, light or dark to match your Mac. The category colors can be told apart by people with color blindness, and text on buttons is easier to read. If you picked Crimson or Eclipse, you keep it; Aurora, Nebula and Daylight are gone, and turn into Dark or Light
+- **Today** opens with what stood out and how the day compares with your usual one by this time. A timeline shows the day in stretches of work, and the larger dial carries an outline of your usual day
+- **Week** is a calendar of what you actually did, with what changed since the week before
+
+**Better**
+- **Focus** fits on one screen: settings you change once are behind a gear, and each limit has one menu
+- **AI & Code** has two tabs, Activity and Tools & Workspaces
+- **Active now** is a plain line of chips instead of a card, and leaves out the agents on AI & Code, which lists them itself
+- The sidebar closes by itself when the window gets small and comes back when it grows, unless you hid it yourself. **View → Hide Sidebar** and the button at the top still work at any size
+- **Cleaner** comes first among the file tools, the main buttons on Wellness share one color, and Export CSV sits at the right in Timesheets
+- **Cleaner → Memory** lists apps that are open but not used for a while first. This was on AI & Code, and only covered AI and developer apps
+- In Crimson and Eclipse, the sky is much quieter on every page except Today and Week, so no star shines through file names and numbers
+- Card titles are in normal letters instead of spaced capitals, and score rings are one color
+- The data source on Today and Week is one menu instead of five buttons, with a short note on each source
+- The button at the bottom of the sidebar says **Settings**, with the connection status underneath
+- **Move to Trash** is deep red with a trash icon in every theme, so it doesn't look like an ordinary button
+
+**Fixed**
+- The menu bar panel had shrunk to its bottom row, with only Open Daybench and Quit in it
+- In a small window, pages and the weekly recap were cut off on both sides. They now fit from the smallest size up
+- Today compared your screen time so far with whole days, so every afternoon looked quiet
+- After changing the theme, the sidebar no longer slides up under the window buttons
+
 ## 1.2 (2026-12-28)
 
 **New**

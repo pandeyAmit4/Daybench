@@ -8,16 +8,17 @@ struct Theme: Identifiable, Equatable {
     var tagline: String
     var isLight: Bool
     var base: Color               // window background
-    var glows: [Color]            // 3 soft light sources in the background
+    var glows: [Color]            // soft light sources in the background
     var glowStrength: Double
-    var stars: Bool
+    var stars: Bool               // a night sky behind the pages; a plain color without it
     var starTint: Color
     var ink: Color                // primary text
-    var accent: Color
+    var accent: Color             // text, icons and bars
+    var accentFill: Color         // behind white text, so it's deep enough to read
     var cardFill: Color
     var cardStroke: Color
     var cardShadow: Color
-    var glassCards: Bool
+    var glassCards: Bool          // cards can be Liquid Glass; otherwise only controls are
     var numeralDesign: Font.Design
     var corona: Color             // halo around the dial
     var palette: [Category: Color]
@@ -26,11 +27,65 @@ struct Theme: Identifiable, Equatable {
 
     func color(_ c: Category) -> Color { palette[c] ?? accent }
 
+    /// Eye breaks have their own color. In the plain look "Work" is gray, which would make their button look switched off.
+    var eyes: Color { color(stars ? .work : .ai) }
+
+    /// Text on a colored button: white or near-black, whichever is easier to read.
+    static func text(on fill: Color) -> Color {
+        guard let c = NSColor(fill).usingColorSpace(.sRGB) else { return .white }
+        func lin(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let y = 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent)
+        return y > 0.183 ? hex(0x111214) : .white
+    }
+
     // MARK: Themes
 
     static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
     }
+
+    static let danger = hex(0xC4161C)
+
+    /// The standard look: plain grays and one blue, light or dark to match the Mac.
+    /// The category colors were picked by measuring them, so people with any kind of color vision can tell them apart
+    /// (see the look tests). "Work" is gray on purpose: a neutral next to colors is the easiest pair to tell apart.
+    static let light = Theme(
+        id: "light", name: "Light", tagline: "Always light",
+        isLight: true,
+        base: hex(0xF2F2F3), glows: [hex(0xF2F2F3)], glowStrength: 0,
+        stars: false, starTint: .black,
+        ink: hex(0x1C1D1F),
+        accent: hex(0x2370CD), accentFill: hex(0x2370CD),
+        cardFill: hex(0xFFFFFF),
+        cardStroke: hex(0x000000, 0.08),
+        cardShadow: .black.opacity(0.05),
+        glassCards: false,
+        numeralDesign: .default,
+        corona: hex(0x1C1D1F),
+        palette: [
+            .develop: hex(0x096EBA), .work: hex(0x424852), .create: hex(0xB75984), .ai: hex(0xBC8D2B),
+            .connect: hex(0x007B5A), .browse: hex(0x4E9EAF), .play: hex(0x673A81), .social: hex(0x94431E),
+            .system: hex(0x8B9098), .other: hex(0xA3A8AF),
+        ])
+
+    static let dark = Theme(
+        id: "dark", name: "Dark", tagline: "Always dark",
+        isLight: false,
+        base: hex(0x1B1C1E), glows: [hex(0x1B1C1E)], glowStrength: 0,
+        stars: false, starTint: .white,
+        ink: hex(0xF1F2F3),
+        accent: hex(0x4F96EE), accentFill: hex(0x2370CD),
+        cardFill: hex(0x26282B),
+        cardStroke: hex(0xFFFFFF, 0.07),
+        cardShadow: .clear,
+        glassCards: false,
+        numeralDesign: .default,
+        corona: hex(0xF1F2F3),
+        palette: [
+            .develop: hex(0x6AA3FA), .work: hex(0x70757E), .create: hex(0xF295C5), .ai: hex(0xF4C15E),
+            .connect: hex(0x4CB593), .browse: hex(0x91DFF1), .play: hex(0x9B80BF), .social: hex(0xBE5C17),
+            .system: hex(0x7C828B), .other: hex(0x9AA0A8),
+        ])
 
     static let crimson = Theme(
         id: "crimson", name: "Crimson", tagline: "Deep red, like a darkroom at night",
@@ -40,7 +95,7 @@ struct Theme: Identifiable, Equatable {
         glowStrength: 0.62,
         stars: true, starTint: hex(0xFFE1E4),
         ink: hex(0xFFF1F2),
-        accent: hex(0xFF4D63),
+        accent: hex(0xFF4D63), accentFill: hex(0xCF2F48),
         cardFill: hex(0x1A0A0E, 0.88),
         cardStroke: hex(0xFFC2CB, 0.10),
         cardShadow: .black.opacity(0.45),
@@ -61,11 +116,11 @@ struct Theme: Identifiable, Equatable {
         glowStrength: 0.55,
         stars: true, starTint: hex(0xFFE8CC),
         ink: hex(0xF6EFE5),
-        accent: hex(0xFFB547),
+        accent: hex(0xFFB547), accentFill: hex(0xA85F0A),
         cardFill: hex(0x17130F, 0.88),
         cardStroke: hex(0xFFE2B8, 0.09),
         cardShadow: .black.opacity(0.45),
-        glassCards: false,
+        glassCards: true,
         numeralDesign: .serif,
         corona: hex(0xFFA94D),
         palette: [
@@ -74,83 +129,43 @@ struct Theme: Identifiable, Equatable {
             .system: hex(0x8C857B), .other: hex(0xA89F94),
         ])
 
-    static let aurora = Theme(
-        id: "aurora", name: "Aurora", tagline: "Cool polar light, calm and crisp",
-        isLight: false,
-        base: hex(0x03090B),
-        glows: [hex(0x14B8A6), hex(0x34D399), hex(0x4C3FCF)],
-        glowStrength: 0.5,
-        stars: true, starTint: hex(0xD8FFF4),
-        ink: hex(0xE9FBF6),
-        accent: hex(0x3DDC97),
-        cardFill: hex(0x0A1614, 0.86),
-        cardStroke: hex(0xBFFFEA, 0.12),
-        cardShadow: .black.opacity(0.4),
-        glassCards: true,
-        numeralDesign: .rounded,
-        corona: hex(0x3DDC97),
-        palette: [
-            .develop: hex(0x3DDC97), .work: hex(0x7BE0D6), .create: hex(0xC4F08C), .ai: hex(0xF3E26B),
-            .connect: hex(0x5BC0EB), .browse: hex(0x5B8DF6), .play: hex(0xFF6B9A), .social: hex(0xFFA45B),
-            .system: hex(0x7D908C), .other: hex(0x9FB0AC),
-        ])
+    static let all: [Theme] = [.light, .dark, .crimson, .eclipse]
 
-    static let daylight = Theme(
-        id: "daylight", name: "Daylight", tagline: "Paper, ink and soft color",
-        isLight: true,
-        base: hex(0xF3EEE6),
-        glows: [hex(0xFFC9A3), hex(0xBFD8FF), hex(0xE3D2FF)],
-        glowStrength: 0.75,
-        stars: false, starTint: .black,
-        ink: hex(0x1D1B18),
-        accent: hex(0xE4572E),
-        cardFill: hex(0xFFFFFF, 0.9),
-        cardStroke: hex(0x000000, 0.06),
-        cardShadow: hex(0x5A4630, 0.10),
-        glassCards: false,
-        numeralDesign: .serif,
-        corona: hex(0xFF9B6A),
-        palette: [
-            .develop: hex(0x2F6FED), .work: hex(0x7048D6), .create: hex(0xE4572E), .ai: hex(0xD49A00),
-            .connect: hex(0x1F9E74), .browse: hex(0x2FA3C9), .play: hex(0xD6336C), .social: hex(0xEE8A1A),
-            .system: hex(0x8A8F98), .other: hex(0x9AA0A6),
-        ])
+    // MARK: Choosing one
 
-    static let nebula = Theme(
-        id: "nebula", name: "Nebula", tagline: "The original deep-space neon",
-        isLight: false,
-        base: hex(0x05050D),
-        glows: [hex(0x3A6FD8), hex(0x8E2DA8), hex(0x2BB3C9)],
-        glowStrength: 0.6,
-        stars: true, starTint: hex(0xDDE6FF),
-        ink: .white,
-        accent: hex(0x50D6FF),
-        cardFill: hex(0x0B0B1A, 0.84),
-        cardStroke: hex(0xFFFFFF, 0.11),
-        cardShadow: .black.opacity(0.3),
-        glassCards: true,
-        numeralDesign: .rounded,
-        corona: hex(0x50D6FF),
-        palette: [
-            .develop: hex(0x4FD6FF), .work: hex(0x9480FF), .create: hex(0xFF73DB), .ai: hex(0xFFBD66),
-            .connect: hex(0x42E6A3), .browse: hex(0x618FFF), .play: hex(0xFF6180), .social: hex(0xFF994D),
-            .system: hex(0x9EA8BF), .other: hex(0xC7C7E0),
-        ])
+    /// Follows the Mac between light and dark. It's what you get until you pick something else.
+    static let automatic = "auto"
+    static let choices = [automatic] + all.map(\.id)
 
-    static let all: [Theme] = [.crimson, .eclipse, .aurora, .nebula, .daylight]
+    /// The choice a saved name stands for. Themes that were removed become the plain look nearest to them.
+    static func choice(_ saved: String?) -> String? {
+        switch saved {
+        case "daylight": light.id
+        case "graphite", "aurora", "nebula": dark.id
+        case let id?: choices.contains(id) ? id : nil
+        case nil: nil
+        }
+    }
+
+    static func resolve(_ choice: String, systemDark: Bool) -> Theme {
+        all.first { $0.id == choice } ?? (systemDark ? .dark : .light)
+    }
+
+    /// Whether the Mac itself is dark. Asks the app, not a window: windows are set to the theme's own light or dark.
+    @MainActor static var systemIsDark: Bool {
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
 
     /// macOS draws some things, like the selected sidebar row, in its own accent color. This sets that color for
     /// Daybench alone to the nearest one macOS has. It takes effect the next time Daybench opens.
     static func matchSystemAccent() {
-        let nearest = ["crimson": 0, "eclipse": 1, "aurora": 3, "nebula": 4, "daylight": 1][current.id] ?? 0
-        UserDefaults.standard.set(nearest, forKey: "AppleAccentColor")
+        UserDefaults.standard.set(["crimson": 0, "eclipse": 1][current.id] ?? 4, forKey: "AppleAccentColor")
     }
 
-    /// The active theme. Views re-render on change because the root view is keyed by the theme id.
-    nonisolated(unsafe) static var current: Theme = {
-        let id = UserDefaults.standard.string(forKey: "theme") ?? "crimson"
-        return all.first { $0.id == id } ?? .crimson
-    }()
+    /// The active theme. Views re-render on change because the root view is keyed by the look's id.
+    nonisolated(unsafe) static var current: Theme = resolve(
+        choice(UserDefaults.standard.string(forKey: "theme")) ?? automatic,
+        systemDark: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark")
 }
 
 /// Tracks macOS Accessibility display settings (Reduce Transparency and Increase Contrast) live.
@@ -217,6 +232,8 @@ enum Surface {
 
     /// Glass is automatically turned off when macOS's Reduce Transparency is on.
     static var effectiveGlass: Bool { effectiveGlass(preference: glass, reduceTransparency: AccessibilityDisplay.reduceTransparencyFlag) }
+    /// Cards are glass only over a sky. Over a plain color there's nothing to show through.
+    static var glassCards: Bool { effectiveGlass && Theme.current.glassCards }
     static var highContrast: Bool { AccessibilityDisplay.increaseContrastFlag }
 
     nonisolated static func effectiveGlass(preference: Bool, reduceTransparency: Bool) -> Bool {
@@ -246,20 +263,20 @@ struct ThemeCard: ViewModifier {
         let base = content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-        if Surface.effectiveGlass {
+        if Surface.glassCards {
             base
                 .glassEffect(.regular.tint(t.glassTint), in: shape)
                 .overlay(Surface.highContrast ? shape.strokeBorder(t.borderStroke, lineWidth: t.borderWidth) : nil)
         } else {
             base
                 .background(
-                    // No live blur here: cards sit over an animated background, and re-blurring it every frame is costly.
+                    // No live blur here: it costs power, and there's nothing to see through a solid card.
                     shape.fill(t.solidFill)
                         .shadow(color: t.cardShadow, radius: 18, y: 8)
                 )
                 .overlay(shape.strokeBorder(t.borderStroke, lineWidth: t.borderWidth))
                 .overlay(
-                    shape.strokeBorder(LinearGradient(colors: [Ink.o(t.isLight ? 0.0 : 0.07), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
+                    shape.strokeBorder(LinearGradient(colors: [Ink.o(t.stars ? 0.07 : 0), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
                 )
         }
     }
@@ -271,12 +288,12 @@ struct PillSurface: ViewModifier {
     var glass: Bool
     func body(content: Content) -> some View {
         let t = Theme.current
-        if glass && Surface.effectiveGlass {
+        if glass && Surface.glassCards {
             content
                 .glassEffect(selected ? .regular.tint(t.accent.opacity(0.35)).interactive() : .regular.tint(t.glassTint).interactive(), in: Capsule())
                 .overlay(Surface.highContrast ? Capsule().strokeBorder(selected ? t.accent : t.borderStroke, lineWidth: t.borderWidth) : nil)
         } else if Surface.effectiveGlass {
-            // Controls inside a glass card get a light fill rather than glass on glass.
+            // Controls inside a card get a light fill: glass on glass blurs, and glass on a solid card disappears.
             content
                 .background(Capsule().fill(selected ? t.accent.opacity(t.isLight ? 0.18 : 0.22) : Ink.o(t.isLight ? 0.06 : 0.09)))
                 .overlay(Capsule().strokeBorder(selected ? t.accent.opacity(Surface.highContrast ? 0.9 : 0.55) : (Surface.highContrast ? t.borderStroke : Ink.o(0.1)), lineWidth: t.borderWidth))
@@ -308,15 +325,29 @@ extension View {
         let size: ControlSize = compact ? .small : .regular
         if Surface.effectiveGlass {
             if selected {
-                self.buttonStyle(.glassProminent).tint(Theme.current.accent.opacity(0.75)).controlSize(size)
-            } else {
+                self.buttonStyle(.glassProminent).tint(Theme.current.accentFill).controlSize(size)
+            } else if Surface.glassCards {
                 // Clear glass: the window's accent tint would otherwise fill every secondary button.
                 self.buttonStyle(.glass).tint(nil).controlSize(size)
+            } else {
+                // On a solid card, glass has nothing to show and the button would disappear into a white card.
+                self.buttonStyle(.bordered).tint(nil).controlSize(size)
             }
         } else if selected {
-            self.buttonStyle(.borderedProminent).tint(Theme.current.accent).controlSize(size)
+            self.buttonStyle(.borderedProminent).tint(Theme.current.accentFill).controlSize(size)
         } else {
             self.buttonStyle(.bordered).controlSize(size)
+        }
+    }
+
+    /// Takes something away. Always deep red, whatever the theme, so it never looks like an ordinary main button.
+    @ViewBuilder
+    func dangerButton(compact: Bool = false) -> some View {
+        let size: ControlSize = compact ? .small : .regular
+        if Surface.effectiveGlass {
+            self.buttonStyle(.glassProminent).tint(Theme.danger).controlSize(size)
+        } else {
+            self.buttonStyle(.borderedProminent).tint(Theme.danger).controlSize(size)
         }
     }
 
@@ -325,9 +356,9 @@ extension View {
     func accentButton(compact: Bool = false) -> some View {
         let size: ControlSize = compact ? .small : .regular
         if Surface.effectiveGlass {
-            self.buttonStyle(.glassProminent).tint(Theme.current.accent).controlSize(size)
+            self.buttonStyle(.glassProminent).tint(Theme.current.accentFill).controlSize(size)
         } else {
-            self.buttonStyle(.borderedProminent).tint(Theme.current.accent).controlSize(size)
+            self.buttonStyle(.borderedProminent).tint(Theme.current.accentFill).controlSize(size)
         }
     }
 }

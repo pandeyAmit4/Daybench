@@ -42,6 +42,57 @@ struct Tests {
         day = StatsEngine.make(day: ahead, batch: usage([slice(editor, ahead, 3600)]), calendar: cal)
         check(abs(day.hourly.reduce(0) { $0 + $1.values.reduce(0, +) } - 3600) < 1, "clocks going forward: no time lost")
 
+        print("The day's story")
+        let ai = "com.anthropic.claudefordesktop"
+        let d1 = at(2026, 12, 1)
+        // Two hours in the editor with five minutes of Claude in the middle, lunch, then an hour of Claude.
+        let story = StatsEngine.make(day: d1, batch: usage([
+            slice(editor, at(2026, 12, 1, 9, 5), 55 * 60), slice(ai, at(2026, 12, 1, 10), 10 * 60), slice(editor, at(2026, 12, 1, 10, 10), 50 * 60),
+            slice(editor, at(2026, 12, 1, 11, 20), 60), slice(ai, at(2026, 12, 1, 13), 3600)]), calendar: cal)
+        let bs = DayStory.blocks(story, calendar: cal)
+        check(bs.map(\.category) == [.develop, .ai], "a short detour doesn't split a stretch, and a lone minute isn't one")
+        check(bs.first?.start == at(2026, 12, 1, 9, 5) && bs.first?.end == at(2026, 12, 1, 11) && bs.first?.apps == [editor, ai], "a stretch starts and ends with real use, its main app first")
+        check(abs(bs.reduce(0) { $0 + $1.seconds } - (story.total - 60)) < 1, "no time is lost or counted twice")
+        check(DayStory.longestBreak(bs, calendar: cal)?.length == 2 * 3600, "lunch is the longest break")
+        check(DayStory.longestBreak([DayBlock(start: d1, end: at(2026, 12, 1, 0, 20), category: .ai, seconds: 1200, apps: [ai])] + bs, calendar: cal)?.length == 2 * 3600, "the night isn't a break")
+        check(DayStory.blocks(StatsEngine.make(day: d1, batch: usage([]), calendar: cal), calendar: cal).isEmpty, "an empty day has no stretches")
+        var hourly = usage([slice(editor, at(2026, 12, 1, 9), 1800), slice(editor, at(2026, 12, 1, 10), 1800)])
+        for i in hourly.apps.indices { hourly.apps[i].precise = false }
+        let hb = DayStory.blocks(StatsEngine.make(day: d1, batch: hourly, calendar: cal), calendar: cal)
+        check(hb.count == 1 && hb[0].start == at(2026, 12, 1, 9) && hb[0].end == at(2026, 12, 1, 11) && abs(hb[0].seconds - 3600) < 1, "without exact sessions it uses whole hours")
+        // Used 0 to 2 and 9 to 18: seven quiet hours take the room of one, and so do the six at the end.
+        let rows = DayStory.hourPositions(used: (0..<24).map { $0 < 2 || (9..<18).contains($0) })
+        check(rows.count == 25 && rows[2] == 2 && abs(rows[9] - 3) < 0.001 && abs(rows[18] - 12) < 0.001 && abs(rows[24] - 13) < 0.001
+              && DayStory.hourPositions(used: [true, false, false, true]) == [0, 1, 2, 3, 4], "long unused hours are squeezed in the week, short gaps aren't")
+        // 9 to 5 every day: at 1 PM you'd usually have four hours, not eight.
+        let usual = (0..<24).map { (9..<17).contains($0) ? 3600.0 : 0 }
+        check(DayStory.soFar(usual, at: at(2026, 12, 1, 13), calendar: cal) == 4 * 3600 && DayStory.soFar(usual, at: at(2026, 12, 1, 13, 30), calendar: cal) == 4.5 * 3600,
+              "half a day is compared with half of a usual day")
+        check(DayStory.comparison(3 * 3600, usual: 4 * 3600, unfinished: true) == "1h less than usual by this time"
+              && DayStory.comparison(4 * 3600, usual: 4 * 3600 + 300, unfinished: false) == "About as much as usual"
+              && DayStory.comparison(3600, usual: 0, unfinished: true) == nil, "says more, less, about the same, or nothing")
+        let cut = DayStory.clipped(story, at: at(2026, 12, 1, 10, 0), calendar: cal)
+        check(abs(cut.total - 55 * 60) < 1 && abs(cut.deepTime - 55 * 60) < 1 && cut.apps.count == 1, "a day cut off at 10 keeps only what came before")
+        let moved = DayStory.changes(story.apps, cut.apps)
+        check(moved.map(\.id) == [ai, editor] && abs(moved[0].delta - 70 * 60) < 1, "week changes put the biggest first")
+        check(DayStory.headline(story, unfinished: true) == "A building day so far" && DayStory.headline(.empty(d1), unfinished: true) == "Today", "the title names what stood out")
+        check(DayStory.titleLines("Visual Studio Code", width: 75, height: 47) == 2 && DayStory.titleLines("Visual Studio Code", width: 75, height: 30) == 1
+              && DayStory.titleLines("Antigravity", width: 40, height: 90) == 1 && DayStory.titleLines("Microsoft Teams", width: 47, height: 90) == 1, "a long app name wraps only where it fits")
+        check(DayStory.shortName("Microsoft Teams") == "Teams" && DayStory.shortName("Google Chrome") == "Chrome" && DayStory.shortName("Xcode") == "Xcode", "a name that doesn't fit loses its maker first")
+        check(!SidebarFit.isSmall(960, was: false) && SidebarFit.isSmall(959, was: false) && SidebarFit.isSmall(999, was: true) && !SidebarFit.isSmall(1000, was: true), "the sidebar returns a little later than it leaves")
+        let times = DayStory.usualTimes([bs, bs, []], calendar: cal)
+        check(times?.start == 9 * 60 + 5 && times?.end == 14 * 60 && DayStory.usualTimes([bs], calendar: cal) == nil, "usual start and end need at least two days")
+
+        print("Idle apps")
+        let heavy = MemoryUser(id: "/Applications/A.app", name: "A", bytes: 900 << 20, bundleID: ai)
+        let three = at(2026, 12, 1, 15)
+        check(MemoryModel.idle([heavy], sessions: story.sessions, front: nil, now: three).first?.last == at(2026, 12, 1, 14), "an app unused for an hour is listed with when it was last used")
+        check(MemoryModel.idle([heavy], sessions: story.sessions, front: ai, now: three).isEmpty
+              && MemoryModel.idle([heavy], sessions: story.sessions, front: nil, now: at(2026, 12, 1, 14, 20)).isEmpty
+              && MemoryModel.idle([heavy], sessions: [], front: nil, now: three).isEmpty
+              && MemoryModel.idle([MemoryUser(id: "/x.app", name: "x", bytes: 900 << 20)], sessions: story.sessions, front: nil, now: three).isEmpty,
+              "not the app in front, one just used, a menu bar app, or anything without records")
+
         print("Wind-down")
         func night(_ d: Date, _ h: Int, _ m: Int = 0) -> String? { ToolsStore.night(at: d, hour: h, minute: m, calendar: cal) }
         check(night(at(2026, 12, 1, 23, 10), 23) != nil, "fires after the time you set")
@@ -813,6 +864,25 @@ struct Tests {
               "Shortcuts Screen Time intent formats empty and active day summaries")
         check(SoundscapeChoice.allCases.count == Soundscape.allCases.count, "every ambient track is exposed to Apple Shortcuts")
 
+        // Look
+        check(Set(Theme.all.map(\.id)).count == Theme.all.count
+              && Theme.all.allSatisfy { t in Category.allCases.allSatisfy { t.palette[$0] != nil } }, "every theme has its own id and a color for every category")
+        check(UsageStore.Mode.allCases.filter { !$0.quietBackground } == [.day, .week], "only Today and Week show the full sky")
+        check(Theme.resolve(Theme.automatic, systemDark: true).id == "dark" && Theme.resolve(Theme.automatic, systemDark: false).id == "light"
+              && Theme.resolve("crimson", systemDark: false).id == "crimson", "Automatic follows the Mac, and a picked theme doesn't")
+        check(Theme.choice(nil) == nil && Theme.choice("crimson") == "crimson" && Theme.choice("midnight") == nil
+              && Theme.choice("daylight") == "light" && ["graphite", "aurora", "nebula"].allSatisfy { Theme.choice($0) == "dark" },
+              "a saved theme that was removed becomes the plain look nearest to it")
+        check(Theme.all.allSatisfy { Look.contrast(Look.rgb(.white), Look.rgb($0.accentFill)) >= 4.5 }, "white text on main buttons is easy to read in every theme")
+        check([Theme.light, .dark].allSatisfy { t in
+            let card = Look.rgb(t.cardFill)
+            return Look.contrast(Look.rgb(t.ink), card) >= 12 && Look.contrast(Look.rgb(t.accent), card) >= 4.5
+                && Category.allCases.filter { $0 != .other }.allSatisfy { Look.contrast(Look.rgb(t.color($0)), card) >= 3 }
+        }, "text, links and category colors stand out from the cards in the plain look")
+        let named = Category.allCases.filter { $0 != .system && $0 != .other }
+        check([Theme.light, .dark].allSatisfy { t in Look.closest(named.map { t.color($0) }) >= 7 },
+              "people with any kind of color vision can tell the category colors apart")
+
         // Wellness redesign helpers
         print("Wellness")
         check(WellnessSettings().stretchInterval == 45
@@ -838,5 +908,41 @@ struct Tests {
 
         print(failures == 0 ? "\nAll passed." : "\n\(failures) failed.")
         exit(failures == 0 ? 0 : 1)
+    }
+}
+
+/// Color checks: contrast as WCAG counts it, and how far apart colors look (OKLab × 100), also to people who see
+/// little red or green (Machado et al., 2009).
+enum Look {
+    static func rgb(_ c: Color) -> SIMD3<Double> {
+        let n = NSColor(c).usingColorSpace(.sRGB)!
+        func lin(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return [lin(n.redComponent), lin(n.greenComponent), lin(n.blueComponent)]
+    }
+    static func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { (a * b).sum() }
+    static func contrast(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+        let w: SIMD3<Double> = [0.2126, 0.7152, 0.0722], x = dot(a, w), y = dot(b, w)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    static func lab(_ c: SIMD3<Double>) -> SIMD3<Double> {
+        let l = cbrt(max(0, dot(c, [0.4122214708, 0.5363325363, 0.0514459929])))
+        let m = cbrt(max(0, dot(c, [0.2119034982, 0.6806995451, 0.1073969566])))
+        let s = cbrt(max(0, dot(c, [0.0883024619, 0.2817188376, 0.6299787005])))
+        let v: SIMD3<Double> = [l, m, s]
+        return [dot(v, [0.2104542553, 0.7936177850, -0.0040720468]), dot(v, [1.9779984951, -2.4285922050, 0.4505937099]),
+                dot(v, [0.0259040371, 0.7827717662, -0.8086757660])]
+    }
+    static let sight: [[SIMD3<Double>]] = [
+        [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+        [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    ]
+    static func closest(_ colors: [Color]) -> Double {
+        var least = Double.infinity
+        for m in sight {
+            let p = colors.map { c in let v = rgb(c); return lab([dot(m[0], v), dot(m[1], v), dot(m[2], v)]) }
+            for i in p.indices { for j in p.indices where j > i { let d = p[i] - p[j]; least = min(least, 100 * dot(d, d).squareRoot()) } }
+        }
+        return least
     }
 }

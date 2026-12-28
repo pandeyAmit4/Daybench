@@ -307,7 +307,7 @@ struct TidyView: View {
                     Text("Downloads").tag(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
                     Text("Desktop").tag(FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0])
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).tint(Theme.current.accentFill).labelsHidden().fixedSize()
                 HStack(spacing: 8) {
                     Text("Files there for").font(.system(size: 12.5)).foregroundStyle(Ink.o(0.65)).fixedSize()
                     Picker("Files there for", selection: $model.days) {
